@@ -93,11 +93,14 @@ export class ClusterAutoScalerAddOn extends HelmAddOn {
             "autoscaling:DescribeAutoScalingGroups",
             "autoscaling:DescribeAutoScalingInstances",
             "autoscaling:DescribeLaunchConfigurations",
+            "autoscaling:DescribeScalingActivities",
             "autoscaling:DescribeTags",
             "autoscaling:SetDesiredCapacity",
             "autoscaling:TerminateInstanceInAutoScalingGroup",
+            "ec2:DescribeImages",
             "ec2:DescribeLaunchTemplateVersions",
             "ec2:DescribeInstanceTypes",
+            "ec2:GetInstanceTypesFromInstanceRequirements",
             "eks:DescribeNodegroup"
         );
 
