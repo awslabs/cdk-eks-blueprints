@@ -86,7 +86,7 @@ const synced = blueprints.syncSecretsManagerSecrets(clusterInfo,
 // Add synced.volume / synced.volumeMount to the pods, then reference the Kubernetes Secrets.
 ```
 
-The CSI driver creates and refreshes the Kubernetes Secrets while a pod mounts the volume, so every pod that reads them must mount it. Pod Identity needs `EksPodIdentityAgentAddOn`, which is built in on Auto Mode.
+The CSI driver creates and refreshes the Kubernetes Secrets while a pod mounts the volume, so every pod that reads them must mount it. Pod Identity needs `EksPodIdentityAgentAddOn`, which is built in on Auto Mode. The LiteLLM, vLLM and Bifrost addons use this helper for their keys.
 
 ## Security Considerations
 

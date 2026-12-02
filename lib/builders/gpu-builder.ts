@@ -205,7 +205,7 @@ export class GpuBuilder extends BlueprintBuilder {
     /**
      * The cluster provider this builder uses: an EKS cluster with a managed node group of
      * accelerated instances. Use it to give another builder GPU nodes, e.g.
-     * `EksBlueprint.builder().clusterProvider(GpuBuilder.gpuClusterProvider(options))`.
+     * `AgenticBuilder.builder().clusterProvider(GpuBuilder.gpuClusterProvider(options))`.
      */
     public static gpuClusterProvider(options: GpuOptions): clusterproviders.GenericClusterProvider {
         const mergedOptions = merge(defaultOptions, options) as GpuOptions;

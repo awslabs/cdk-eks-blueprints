@@ -103,15 +103,15 @@ describe('GpuBuilder', () => {
     });
 
     test("gpuClusterProvider gives another builder the GPU node group", async () => {
-        const stack = await blueprints.EksBlueprint.builder()
+        const stack = await blueprints.AgenticBuilder.builder()
             .account("123456789012").region("us-west-2")
             .clusterProvider(GpuBuilder.gpuClusterProvider({
                 kubernetesVersion: KubernetesVersion.V1_34,
                 instanceClass: ec2.InstanceClass.G6,
                 instanceSize: ec2.InstanceSize.XLARGE2,
             }))
-            .addOns(new blueprints.GpuOperatorAddon())
-            .buildAsync(new cdk.App(), 'other-builder-on-gpu');
+            .enableGpuServingPatternAddOns()
+            .buildAsync(new cdk.App(), 'agentic-on-gpu');
         Template.fromStack(stack).hasResourceProperties("AWS::EKS::Nodegroup", { AmiType: "AL2023_x86_64_NVIDIA" });
     });
 });
