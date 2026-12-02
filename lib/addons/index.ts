@@ -65,6 +65,7 @@ export * from './s3-csi-driver';
 export * from './secrets-store';
 export * from './secrets-store/csi-driver-provider-aws-secrets';
 export * from './secrets-store/secret-provider';
+export * from './secrets-store/synced-secrets';
 export * from './ssm-agent';
 export * from './upbound-universal-crossplane';
 export * from './velero';
