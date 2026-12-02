@@ -11,7 +11,7 @@ import * as blueprints from '@aws-quickstart/eks-blueprints';
 
 const app = new cdk.App();
 
-const addOn = new blueprints.addons.GpuOperatorAddon(),
+const addOn = new blueprints.addons.GpuOperatorAddon();
 
 const blueprint = blueprints.EksBlueprint.builder()
   .version("auto")
@@ -23,11 +23,39 @@ const blueprint = blueprints.EksBlueprint.builder()
 
 - `createNamespace`: (boolean) If you want CDK to create the namespace for you.
 
+- `enableDra`: (boolean, default `false`) Deploy the Dynamic Resource Allocation (DRA) stack (the `GPUCluster` CR plus the bundled NVIDIA DRA driver) instead of the device-plugin `ClusterPolicy` stack. Sets `gpuCluster.deployCR=true` and `clusterPolicy.deployCR=false`; the two CRs are mutually exclusive.
+
+- `enableComputeDomains`: (boolean, default `true`) With `enableDra`, enable ComputeDomains (Multi-Node NVLink) in the DRA driver.
+
+- `draFeatureGates`: With `enableDra`, alpha DRA driver feature gates, for example `{ MPSSupport: true }`.
+
+- `validationMode`: (`DraValidationMode`, default `ERROR`) How DRA guardrail violations are reported.
+
 - `values`: Arbitrary values to pass to the chart. Refer to the GPU Operator [Chart Customization Options](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/getting-started.html#chart-customization-options) for additional details. It also supports all [standard helm configuration options](https://github.com/aws-quickstart/cdk-eks-blueprints/blob/main/docs/addons/index.md#standard-helm-add-on-configuration-options).
+
+## Dynamic Resource Allocation (DRA)
+
+Amazon EKS recommends the NVIDIA DRA driver for new deployments on Kubernetes 1.34 and later. The device plugin remains fully supported. See [Use the NVIDIA DRA driver or device plugin on Amazon EKS](https://docs.aws.amazon.com/eks/latest/userguide/device-management-nvidia-dra-device-plugin.html).
+
+```typescript
+const addOn = new blueprints.addons.GpuOperatorAddon({ enableDra: true });
+```
+
+Keep the following in mind:
+
+- **Kubernetes version.** The addon requires Kubernetes 1.34 or later. NVIDIA's `GPUCluster` workflow also needs node Kubernetes v1.34.2 or later, NVIDIA driver 580 or later, and a CDI-capable runtime. The EKS AL2023 NVIDIA and Bottlerocket NVIDIA AMIs ship the host driver and container toolkit.
+- **EKS Auto Mode.** `enableDra` is rejected on Auto Mode. On Kubernetes 1.36 and later, Auto Mode includes the NVIDIA DRA driver in the node runtime, so you only create the `gpu.nvidia.com` DeviceClass yourself.
+- **Bottlerocket.** The Bottlerocket NVIDIA variants enable a built-in device plugin, which can't run on the same node as the DRA driver. Set `settings.kubelet-device-plugins.nvidia.enabled = false` in the node user data. This setting needs Bottlerocket 1.63.0 or later.
+- **Karpenter.** Pair the addon with `KarpenterV1AddOn({ dra: { nvidiaGpu: true } })` (Karpenter 1.15 or later, Alpha) to scale from zero for whole-GPU claims. MIG and ComputeDomain claims still need static capacity.
+- **Operator-managed drivers.** NVIDIA lists a known issue in GPU Operator v26.7.3: the DRA driver needs Driver Manager v0.13.0, but the chart's defaults keep the previous version. With `enableDra`, the add-on sets `driver.manager.version: v0.13.0` unless you set `driver.manager.version` yourself or disable the operator-managed driver (`driver.enabled: false`). On an existing cluster, changing this image triggers a driver upgrade on each node and can evict GPU workloads.
+
+## Version notes
+
+The default chart is `v26.7.3`. It ships DCGM Exporter 4.9.0, which renames the default metrics to the DCGM 4.7 field names, and changes the units of eleven of them. For example, `DCGM_FI_DEV_GPU_UTIL` (percent) becomes `DCGM_FI_DEV_GPU_UTIL_RATIO` (0 to 1), and `DCGM_FI_DEV_FB_USED` (MiB) becomes `DCGM_FI_DEV_FB_USED_BYTES`. The driver-version label also changes, from `DCGM_FI_DRIVER_VERSION` to `DCGM_FI_SYSTEM_DRIVER_VERSION`. Write dashboards, alerts and queries against the new names; the full list is in the DCGM Exporter 4.9.0 release notes. See the [GPU Operator release notes](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html).
 
 ## Validation
 
-To validate that Grafana Operator is installed properly in the cluster, check if the namespace is created and pods are running.
+To validate that the GPU Operator is installed properly in the cluster, check if the namespace is created and pods are running.
 
 Verify if the namespace is created correctly
 ```bash
@@ -41,7 +69,7 @@ Verify if everything is running correctly in the gpu-operator namespace
 ```bash
 kubectl get all -n gpu-operator  
 ```
-This should list 3 service i.e. gpu-operator, node feature discovery and dcgm exporter, 2 deployment, and 2 replica-set starting with name grafana-operator 
+This should list 3 services (gpu-operator, node feature discovery, and dcgm exporter), 2 deployments, and 2 replica sets.
 For Eg:
 ```bash
 NAME                                                                  READY   STATUS      RESTARTS   AGE
