@@ -1,4 +1,5 @@
 import { ServiceAccount } from 'aws-cdk-lib/aws-eks';
+import { IGrantable } from 'aws-cdk-lib/aws-iam';
 import { ISecret } from 'aws-cdk-lib/aws-secretsmanager';
 import { IStringParameter } from 'aws-cdk-lib/aws-ssm';
 import { CfnOutput } from 'aws-cdk-lib';
@@ -119,6 +120,34 @@ function createParameterObject(csiSecret: CsiSecretProps, secretName: string, se
 }
 
 
+/**
+ * Grants secret access to pods that authenticate with EKS Pod Identity instead of IRSA. The
+ * SecretProviderClass sets `usePodIdentity: "true"`, so ASCP exchanges the mounting pod's
+ * service-account token through the Pod Identity Agent.
+ */
+export interface PodIdentitySecretAccess {
+    /**
+     * IAM roles bound (through Pod Identity associations) to the service accounts of every
+     * pod that mounts this SecretProviderClass. Each is granted read access to the secrets.
+     */
+    readonly roles: IGrantable[];
+
+    /**
+     * Namespace of the pods, where the SecretProviderClass and synced Secrets are created.
+     */
+    readonly namespace: string;
+
+    /**
+     * Constructs the SecretProviderClass must be created after, e.g. the Pod Identity
+     * associations and the namespace.
+     */
+    readonly dependsOn?: Construct[];
+}
+
+function isPodIdentityAccess(access: ServiceAccount | PodIdentitySecretAccess): access is PodIdentitySecretAccess {
+    return Array.isArray((access as PodIdentitySecretAccess).roles);
+}
+
 export class SecretProviderClass {
 
     private parameterObjects: ParameterObject[];
@@ -126,7 +155,11 @@ export class SecretProviderClass {
     private csiSecrets: CsiSecretProps[];
     private secretProviderClassPromise: Promise<Construct>;
 
-    constructor(private clusterInfo: ClusterInfo, private serviceAccount: ServiceAccount, private secretProviderClassName: string, ...csiSecrets: CsiSecretProps[]) {
+    /**
+     * @param serviceAccount the IRSA service account of the mounting pods, or the
+     *   {@link PodIdentitySecretAccess} roles when the pods use EKS Pod Identity.
+     */
+    constructor(private clusterInfo: ClusterInfo, private serviceAccount: ServiceAccount | PodIdentitySecretAccess, private secretProviderClassName: string, ...csiSecrets: CsiSecretProps[]) {
         this.parameterObjects = [];
         this.kubernetesSecrets = [];
         this.csiSecrets = csiSecrets;
@@ -200,14 +233,14 @@ export class SecretProviderClass {
                 secretName = secretManagerSecret.secretName;
                 const parameterObject = createParameterObject(csiSecret, secretName, AwsSecretType.SECRETSMANAGER, secretAlias);
                 this.parameterObjects.push(parameterObject);
-                secretManagerSecret.grantRead(this.serviceAccount);
+                this.grantees().forEach(grantee => secretManagerSecret.grantRead(grantee));
             }
             else {
                 const ssmSecret = secret as IStringParameter;
                 secretName = ssmSecret.parameterName;
                 const parameterObject = createParameterObject(csiSecret, secretName, AwsSecretType.SSMPARAMETER, secretAlias);
                 this.parameterObjects.push(parameterObject);
-                ssmSecret.grantRead(this.serviceAccount);
+                this.grantees().forEach(grantee => ssmSecret.grantRead(grantee));
             }
 
             if (csiSecret.kubernetesSecret) {
@@ -238,6 +271,10 @@ export class SecretProviderClass {
         });
     }
 
+    private grantees(): IGrantable[] {
+        return isPodIdentityAccess(this.serviceAccount) ? this.serviceAccount.roles : [this.serviceAccount];
+    }
+
     /**
      * Create and apply the SecretProviderClass manifest
      * @param clusterInfo
@@ -247,28 +284,38 @@ export class SecretProviderClass {
     protected createSecretProviderClass(csiDriver: Construct): Construct {
         const cluster = this.clusterInfo.cluster;
         const secretProviderClass = this.secretProviderClassName;
+        const podIdentity = isPodIdentityAccess(this.serviceAccount);
+        const namespace = podIdentity
+            ? (this.serviceAccount as PodIdentitySecretAccess).namespace
+            : (this.serviceAccount as ServiceAccount).serviceAccountNamespace;
+        const parameters: Values = { objects: JSON.stringify(this.parameterObjects) };
+        if (podIdentity) {
+            parameters.usePodIdentity = 'true';
+        }
         const secretProviderClassManifest = cluster.addManifest(secretProviderClass, {
             apiVersion: 'secrets-store.csi.x-k8s.io/v1alpha1',
             kind: 'SecretProviderClass',
             metadata: {
                 name: secretProviderClass,
-                namespace: this.serviceAccount.serviceAccountNamespace
+                namespace
             },
             spec: {
                 provider: 'aws',
-                parameters: {
-                    objects: JSON.stringify(this.parameterObjects),
-                },
+                parameters,
                 secretObjects: this.kubernetesSecrets
             }
         });
 
-        secretProviderClassManifest.node.addDependency(
-            this.serviceAccount,
-            csiDriver
-        );
+        if (podIdentity) {
+            secretProviderClassManifest.node.addDependency(csiDriver, ...((this.serviceAccount as PodIdentitySecretAccess).dependsOn ?? []));
+        } else {
+            secretProviderClassManifest.node.addDependency(this.serviceAccount as ServiceAccount, csiDriver);
+        }
 
-        new CfnOutput(cluster.stack, `${this.serviceAccount.serviceAccountName}-secret-provider-class `, {
+        const outputId = podIdentity
+            ? `${namespace}-${secretProviderClass}-secret-provider-class`
+            : `${(this.serviceAccount as ServiceAccount).serviceAccountName}-secret-provider-class `;
+        new CfnOutput(cluster.stack, outputId, {
             value: secretProviderClass
         });
 
