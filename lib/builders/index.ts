@@ -1,3 +1,4 @@
+export * from "./agentic-builder";
 export * from "./bedrock-builder";
 export * from "./graviton-builder";
 export * from "./gpu-builder";

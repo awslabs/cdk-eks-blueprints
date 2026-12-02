@@ -46,10 +46,10 @@ Pass `addOnProps` to override any of the generated `KarpenterV1AddOn` settings.
 `GpuBuilder.gpuClusterProvider(options)` returns this builder's cluster provider, so other builders can use the same GPU nodes:
 
 ```typescript
-blueprints.EksBlueprint.builder()
+blueprints.AgenticBuilder.builder()
   .clusterProvider(blueprints.GpuBuilder.gpuClusterProvider(options))
-  .addOns(new blueprints.addons.GpuOperatorAddon())
-  .build(scope, "gpu-cluster");
+  .enableGpuServingPatternAddOns()
+  .build(scope, "agentic-gpu");
 ```
 
 ### Demonstration - Running GPUs on EKS Cluster
