@@ -59,7 +59,10 @@ The add-on creates an IAM role with the following permissions:
                 "tag:GetResources",
                 "firehose:TagDeliveryStream",
                 "s3:GetBucketPolicy",
-                "s3:PutBucketPolicy"
+                "s3:PutBucketPolicy",
+                "tag:TagResources",
+                "tag:UntagResources",
+                "acm:ListCertificates"
             ],
             "Resource": "*"
         },
@@ -96,3 +99,60 @@ The add-on:
 - Configures VPC Lattice service networking
 - Enables Gateway API resources (Gateway, HTTPRoute)
 - Manages VPC Lattice target groups and health checks
+
+## Upgrading from controller v1.x to v2.3.0
+
+The add-on now installs controller **v2.3.0** (previously v1.1.4), and `GatewayApiCrdsAddOn` now installs **Gateway API v1.6.1** (previously v1.3.0). Controller v2.1 and later is built against Gateway API v1.5. It needs `TLSRoute` at `gateway.networking.k8s.io/v1`, which the v1.6.1 standard CRDs provide. Controller v1.1.4 never started on the standard v1.3.0 CRDs, because they don't include `TLSRoute`.
+
+Upstream guides: [v2.0 to v2.1](https://www.gateway-api-controller.eks.aws.dev/latest/guides/upgrading-v2-0-x-to-v2-1-y/) and [ReferenceGrant upgrade](https://www.gateway-api-controller.eks.aws.dev/latest/api-types/reference-grant/#upgrading).
+
+**Before you deploy:**
+
+1. **Back up your Gateway API objects**, in particular TLSRoutes:
+   ```bash
+   kubectl get gateways,httproutes,grpcroutes,tlsroutes -A -o yaml > gateway-api-backup.yaml
+   ```
+2. **Check the Kubernetes version.** It must be 1.31 or later: the v1.5+ TLSRoute CRD uses CEL rules that need 1.31.
+3. **Add ReferenceGrants for cross-namespace `backendRefs`.** Since v2.3, routes on HTTPRoute, GRPCRoute or TLSRoute that point at a Service or ServiceImport in another namespace, with no permitting `ReferenceGrant` in the target namespace, get `ResolvedRefs=False` (`RefNotPermitted`) and receive **no traffic**. If you're already on v2.2, you can find them with:
+   ```bash
+   kubectl get events -A --field-selector reason=CrossNamespaceRefNotPermitted
+   ```
+4. **Check listener `allowedRoutes`.** Since v2.0, the controller enforces Gateway listener `allowedRoutes`. The Gateway API default is `namespaces.from: Same`, so routes in other namespaces than their Gateway are no longer attached unless the listener allows them.
+5. **Check TLSRoutes against the stricter v1 schema:**
+   - `hostnames` needs at least one entry, with no IP addresses;
+   - exactly one rule;
+   - `backendRefs` is required;
+   - TLS listeners must set `tls.mode: Passthrough`.
+
+   Update your manifests from `gateway.networking.k8s.io/v1alpha2` to `v1`, because `v1alpha2` is no longer served.
+6. **Check `ServiceImport`s that use `target-group-arn`.** Since v2.3, it can't name a target group the controller manages (tagged `application-networking.k8s.aws/ManagedBy`). Use a `backendRef` with a ReferenceGrant, or a ServiceExport and ServiceImport, instead. External target groups are unaffected.
+
+**During the deploy:**
+
+- The CRDs are upgraded before the controller.
+  - `GatewayApiCrdsAddOn` adopts the `TLSRoute` CRD that the v1.x controller chart installed, instead of failing because it already exists.
+  - The old v1.1.4 controller may crash-loop briefly until the v2.3.0 controller replaces it.
+- Existing TLSRoutes stored as `v1alpha2` keep working. The API server converts them on read, and the controller re-stores them as `v1`.
+
+**After the deploy:**
+
+- Apply the updated controller CRDs. Helm doesn't upgrade CRDs on `helm upgrade`, and v2.3.0 changes the `VpcAssociationPolicy` CRD (private DNS options). It also adds the optional `ServiceNetwork` CRD (v2.1+); without it, the controller just skips the ServiceNetwork controller.
+  ```bash
+  for crd in accesslogpolicies iamauthpolicies serviceexports serviceimports servicenetworks targetgrouppolicies vpcassociationpolicies; do
+    kubectl apply --server-side -f https://raw.githubusercontent.com/aws/aws-application-networking-k8s/v2.3.0/helm/crds/application-networking.k8s.aws_${crd}.yaml
+  done
+  ```
+- Optional: once every TLSRoute has been reconciled, drop `v1alpha2` from the CRD's stored versions:
+  ```bash
+  kubectl patch crd tlsroutes.gateway.networking.k8s.io --subresource=status --type=merge \
+    -p '{"status":{"storedVersions":["v1"]}}'
+  ```
+
+**Rolling back:** Gateway API v1.5+ installs the `safe-upgrades.gateway.networking.k8s.io` ValidatingAdmissionPolicy, which blocks downgrading the CRDs. To pin the previous versions, delete that policy first. Then set `version: 'v1.1.4'` on this add-on, and set `gatewayApiCrdsUrl` on `GatewayApiCrdsAddOn` to the v1.3.0 experimental channel, the only v1.3.0 bundle that serves TLSRoute.
+
+**Other changes in this release of the add-on:**
+
+- `logLevel` now takes effect. The chart reads `log.level`, and the add-on previously set a top-level `logLevel` that the chart ignored.
+- The `amazon-vpc-lattice` GatewayClass is created at `gateway.networking.k8s.io/v1` instead of `v1beta1`.
+- The IAM policy adds `tag:TagResources`, `tag:UntagResources` and `acm:ListCertificates`, matching upstream's recommended policy.
+
