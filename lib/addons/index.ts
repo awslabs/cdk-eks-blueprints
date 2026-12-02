@@ -27,6 +27,7 @@ export * from './ebs-csi-driver';
 export * from './ebs-csi-default-storage-class/';
 export * from './efs-csi-driver';
 export * from './eks-pod-identity-agent';
+export * from './elb-envoy-remote-infra-provider';
 export * from './emr-on-eks';
 export * from './external-dns';
 export * from './external-secrets';
