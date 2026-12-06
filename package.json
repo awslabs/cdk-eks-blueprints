@@ -21,7 +21,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/dot-object": "^2.1.6",
     "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^26.1.0",
@@ -52,7 +51,6 @@
     "@types/uuid": "^10.0.0",
     "bcrypt": "^6.0.0",
     "constructs": "^10.6.0",
-    "dot-object": "^2.1.5",
     "js-yaml": "^4.2.0",
     "lodash": "4.18.1",
     "reflect-metadata": "^0.2.2",

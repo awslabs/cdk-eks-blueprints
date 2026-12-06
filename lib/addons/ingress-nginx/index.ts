@@ -2,9 +2,8 @@
 import { ICertificate } from "aws-cdk-lib/aws-certificatemanager";
 import { Construct } from "constructs";
 import { merge } from "ts-deepmerge";
-import * as dot from 'dot-object';
 import { dependable, supportsALL } from "../../utils";
-import { setPath } from "../../utils/object-utils";
+import { getPath, setPath } from "../../utils/object-utils";
 import { ClusterInfo, Values } from "../../spi";
 import { HelmAddOn, HelmAddOnProps, HelmAddOnUserProps } from "../helm-addon";
 import { AwsLoadBalancerControllerAddOn } from "..";
@@ -241,7 +240,7 @@ export class IngressNginxAddOn extends HelmAddOn {
 
         // Set HTTP and HTTPS target ports
         setPath(values, "controller.service.targetPorts.http", props.httpTargetPort);
-        const httpsTargetPort = dot.pick("controller.service.targetPorts.https", props.values) || props.httpsTargetPort;
+        const httpsTargetPort = getPath(props.values, "controller.service.targetPorts.https") || props.httpsTargetPort;
         setPath(values, "controller.service.targetPorts.https", httpsTargetPort);
 
         // Merge user-defined values with defaults for the Helm chart deployment
