@@ -1,6 +1,5 @@
-import * as dot from 'dot-object';
 import { GitOpsApplicationDeployment, GitRepositoryReference, Values } from '../../spi';
-import { escapeDots } from '../../utils';
+import { escapeDots, flattenPaths } from '../../utils';
 
 /**
  * Argo Application is a utility class that can generate an ArgoCD application
@@ -14,7 +13,7 @@ export class ArgoApplication {
 
         const normalizedValues = this.normalizeValues(deployment.values);
 
-        const flatValues = dot.dot(normalizedValues);
+        const flatValues = flattenPaths(normalizedValues);
 
         const nameValues = [];
 
