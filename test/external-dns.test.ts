@@ -26,7 +26,9 @@ test("External DNS policy grants the upstream hosted zone actions, scoped to the
                         "route53:ListResourceRecordSets",
                         "route53:ListTagsForResources",
                     ],
-                    Resource: Match.anyValue(),
+                    Resource: {
+                        "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":route53:::hostedzone/hosted-zone-id1"]],
+                    },
                 }),
             ]),
         },
