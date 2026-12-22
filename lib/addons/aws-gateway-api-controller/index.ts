@@ -57,7 +57,7 @@ const defaultProps: AwsGatewayApiControllerAddOnProps = {
     name: 'aws-gateway-api-controller',
     namespace: 'aws-application-networking-system',
     chart: 'aws-gateway-controller-chart',
-    version: 'v1.1.4',
+    version: 'v2.3.0',
     repository: 'oci://public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller-chart',
     values: {},
     defaultServiceNetwork: '',
@@ -67,6 +67,15 @@ const defaultProps: AwsGatewayApiControllerAddOnProps = {
     routeMaxConcurrentReconciles: 1,
 };
 
+/**
+ * Amazon VPC Lattice Gateway API Controller.
+ *
+ * v2.1+ is built against Gateway API v1.5 and requires TLSRoute at
+ * `gateway.networking.k8s.io/v1`, which {@link GatewayApiCrdsAddOn} installs by default (v1.6.1).
+ * See the add-on docs for the upgrade notes from v1.x: v2.0 validates listener
+ * `allowedRoutes`, v2.1 moves TLSRoute to v1, and v2.3 enforces ReferenceGrant for
+ * cross-namespace `backendRefs`.
+ */
 export class AwsGatewayApiControllerAddOn extends HelmAddOn {
     readonly options: AwsGatewayApiControllerAddOnProps;
 
@@ -201,7 +210,8 @@ export class AwsGatewayApiControllerAddOn extends HelmAddOn {
         };
 
         if (this.options.logLevel) {
-            values.logLevel = this.options.logLevel;
+            // The chart reads `log.level` (LOG_LEVEL); a top-level `logLevel` is ignored.
+            values.log = { ...(values.log ?? {}), level: this.options.logLevel };
         }
 
         if (this.options.defaultServiceNetwork) {
@@ -230,7 +240,7 @@ export class AwsGatewayApiControllerAddOn extends HelmAddOn {
     // https://github.com/aws/aws-application-networking-k8s/blob/main/files/controller-installation/gatewayclass.yaml
     private createGatewayClass(clusterInfo: ClusterInfo): Construct {
         return clusterInfo.cluster.addManifest('vpc-lattice-gateway-class', {
-            apiVersion: 'gateway.networking.k8s.io/v1beta1',
+            apiVersion: 'gateway.networking.k8s.io/v1',
             kind: 'GatewayClass',
             metadata: {
                 name: 'amazon-vpc-lattice'
