@@ -102,7 +102,7 @@ The add-on:
 
 ## Upgrading from controller v1.x to v2.3.0
 
-The add-on now installs controller **v2.3.0** (previously v1.1.4), and `GatewayApiCrdsAddOn` now installs **Gateway API v1.6.1** (previously v1.3.0). Controller v2.1 and later is built against Gateway API v1.5. It needs `TLSRoute` at `gateway.networking.k8s.io/v1`, which the v1.6.1 standard CRDs provide. Controller v1.1.4 never started on the standard v1.3.0 CRDs, because they don't include `TLSRoute`.
+The add-on now installs controller **v2.3.0** (previously v1.1.4), and `GatewayApiCrdsAddOn` now installs **Gateway API v1.6.1** (previously v1.3.0). Controller v2.1 and later is built against Gateway API v1.5. It needs `TLSRoute` at `gateway.networking.k8s.io/v1`, which the v1.6.1 standard CRDs provide. Controller v1.1.4 watches `TLSRoute` at `v1alpha2`, which its own chart installs. The v1.6.1 standard `TLSRoute` doesn't serve `v1alpha2`, so v1.1.4 stops working once `GatewayApiCrdsAddOn` is on v1.6.1: upgrade both add-ons in the same deployment.
 
 Upstream guides: [v2.0 to v2.1](https://www.gateway-api-controller.eks.aws.dev/latest/guides/upgrading-v2-0-x-to-v2-1-y/) and [ReferenceGrant upgrade](https://www.gateway-api-controller.eks.aws.dev/latest/api-types/reference-grant/#upgrading).
 
@@ -130,7 +130,7 @@ Upstream guides: [v2.0 to v2.1](https://www.gateway-api-controller.eks.aws.dev/l
 **During the deploy:**
 
 - The CRDs are upgraded before the controller.
-  - `GatewayApiCrdsAddOn` adopts the `TLSRoute` CRD that the v1.x controller chart installed, instead of failing because it already exists.
+  - `GatewayApiCrdsAddOn` adopts the `TLSRoute` CRD that the v1.x controller chart installed, instead of failing because it already exists. The CRD is retained, so a rollback of the deployment doesn't delete it or your TLSRoutes.
   - The old v1.1.4 controller may crash-loop briefly until the v2.3.0 controller replaces it.
 - Existing TLSRoutes stored as `v1alpha2` keep working. The API server converts them on read, and the controller re-stores them as `v1`.
 
