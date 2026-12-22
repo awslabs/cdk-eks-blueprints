@@ -20,7 +20,7 @@ const defaultProps: HelmAddOnProps & IstioIngressGatewayAddonProps = {
     namespace: 'istio-system',
     chart: 'gateway',
     version: ISTIO_VERSION,
-    repository: 'https://istio-release.storage.googleapis.com/charts',
+    repository: 'https://blob.istio.io/istio-release/charts',
     values: {},
     createNamespace: false
 };

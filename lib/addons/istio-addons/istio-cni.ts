@@ -20,7 +20,7 @@ const defaultProps: HelmAddOnProps & IstioCniAddonProps = {
     namespace: 'istio-system',
     chart: 'cni',
     version: ISTIO_VERSION,
-    repository: 'https://istio-release.storage.googleapis.com/charts',
+    repository: 'https://blob.istio.io/istio-release/charts',
     values: {}, 
     createNamespace: false
 };

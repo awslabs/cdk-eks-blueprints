@@ -16,7 +16,7 @@ const defaultProps = {
     namespace: "istio-system",
     chart: "istiod",
     version: ISTIO_VERSION,
-    repository: "https://istio-release.storage.googleapis.com/charts"
+    repository: "https://blob.istio.io/istio-release/charts"
 };
 
 @supportsALL
