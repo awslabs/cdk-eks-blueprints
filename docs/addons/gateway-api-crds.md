@@ -31,7 +31,7 @@ The v1.6.1 CRDs use CEL validation rules that need **Kubernetes 1.31 or later**.
 
 The CRDs are inlined in the CloudFormation template. Their schema descriptions make up most of their size: the v1.6.1 standard channel is about 720 KB of JSON, against the 1 MB template limit. With `stripSchemaDescriptions` on, the default, they take about 190 KB.
 
-Validation, defaults, enums and CEL rules are unchanged. Only `kubectl explain` loses its field documentation, which is still at [gateway-api.sigs.k8s.io](https://gateway-api.sigs.k8s.io/reference/spec/).
+Validation, defaults, enums and CEL rules are unchanged. Only `kubectl explain` loses its field documentation, which is still at [gateway-api.sigs.k8s.io](https://gateway-api.sigs.k8s.io/reference/api-spec/).
 
 The manifests are applied with client-side `kubectl apply`, which stores each object in an annotation limited to 256 KiB. So `stripSchemaDescriptions: false` only works for bundles whose CRDs each stay under that size:
 - The v1.6.1 **standard** channel fits.
