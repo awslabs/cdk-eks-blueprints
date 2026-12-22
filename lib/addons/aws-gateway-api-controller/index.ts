@@ -99,7 +99,7 @@ export class AwsGatewayApiControllerAddOn extends HelmAddOn {
         this.createGatewayClass(clusterInfo);
 
         // Step 5: Deploy the controller
-        const chartValues = this.populateValues(serviceAccount);
+        const chartValues = this.populateValues(clusterInfo, serviceAccount);
         const awsGatewayApiController = this.addHelmChart(clusterInfo, chartValues);
 
         // Set up dependencies:
@@ -202,12 +202,21 @@ export class AwsGatewayApiControllerAddOn extends HelmAddOn {
 
     // Sets Helm and AWS Gateway API Controller Configuration 
     // https://www.gateway-api-controller.eks.aws.dev/latest/guides/environment/
-    private populateValues(serviceAccount: ServiceAccount): Values {
+    private populateValues(clusterInfo: ClusterInfo, serviceAccount: ServiceAccount): Values {
         const values = this.options.values ?? {};
         values.serviceAccount = {
             create: false,
             name: serviceAccount.serviceAccountName
         };
+
+        // The controller falls back to instance metadata for these, which pods can't reach
+        // on nodes with an IMDSv2 hop limit of 1 (the blueprints default), so it fails to start.
+        const cluster = clusterInfo.cluster;
+        const stack = Stack.of(cluster);
+        values.clusterName ??= cluster.clusterName;
+        values.clusterVpcId ??= cluster.vpc.vpcId;
+        values.awsRegion ??= stack.region;
+        values.awsAccountId ??= stack.account;
 
         if (this.options.logLevel) {
             // The chart reads `log.level` (LOG_LEVEL); a top-level `logLevel` is ignored.

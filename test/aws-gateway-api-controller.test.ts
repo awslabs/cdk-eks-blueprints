@@ -29,11 +29,31 @@ describe('AwsGatewayApiControllerAddOn', () => {
         });
     });
 
+    // Values contain tokens (VPC ID, cluster name), so the template holds them as an Fn::Join.
+    const chartValues = (template: Template) => {
+        const charts = Object.values(template.findResources("Custom::AWSCDK-EKS-HelmChart"))
+            .filter((r: any) => r.Properties.Chart === "aws-gateway-controller-chart");
+        return JSON.stringify(charts[0].Properties.Values).replace(/\\/g, "");
+    };
+
+    test("passes cluster identity so the controller doesn't need instance metadata", () => {
+        const values = chartValues(build('lattice-identity'));
+        expect(values).toContain('"awsRegion":"us-west-2"');
+        expect(values).toContain('"awsAccountId":"123456789012"');
+        expect(values).toMatch(/"clusterVpcId":"",\{"Ref":"[^"]*vpc/i);
+        expect(values).toMatch(/"clusterName":"",\{"Ref":"/);
+    });
+
     test("logLevel maps to the chart's log.level", () => {
-        build('lattice-log', { logLevel: 'debug' }).hasResourceProperties("Custom::AWSCDK-EKS-HelmChart", {
-            Chart: "aws-gateway-controller-chart",
-            Values: Match.serializedJson(Match.objectLike({ log: { level: "debug" } })),
-        });
+        expect(chartValues(build('lattice-log', { logLevel: 'debug' }))).toContain('"log":{"level":"debug"}');
+    });
+
+    test("user-supplied identity values are kept", () => {
+        const values = chartValues(build('lattice-identity-override', {
+            values: { clusterVpcId: "vpc-0123456789abcdef0", awsRegion: "eu-west-1" },
+        }));
+        expect(values).toContain('"clusterVpcId":"vpc-0123456789abcdef0"');
+        expect(values).toContain('"awsRegion":"eu-west-1"');
     });
 
     test("creates the GatewayClass at gateway.networking.k8s.io/v1", () => {
