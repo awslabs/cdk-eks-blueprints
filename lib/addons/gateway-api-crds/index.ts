@@ -1,5 +1,5 @@
 // gateway-api-crds-stack.ts
-import { NestedStack, NestedStackProps } from 'aws-cdk-lib';
+import { CustomResource, NestedStack, NestedStackProps, RemovalPolicy } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { ICluster, KubernetesManifest } from 'aws-cdk-lib/aws-eks';
 import * as semver from 'semver';
@@ -19,7 +19,19 @@ export const GatewayCrdChannels = {
     EXPERIMENTAL: `https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/experimental-install.yaml`,
 };
 
+/**
+ * Kubernetes caps the total size of an object's annotations at 256 KiB. The manifests are
+ * applied with client-side `kubectl apply`, which stores the whole object as JSON in the
+ * `kubectl.kubernetes.io/last-applied-configuration` annotation, so no manifest may be larger.
+ */
+const MAX_APPLIED_MANIFEST_BYTES = 262144;
+
 export interface GatewayApiCrdsAddOnProps extends NestedStackProps {
+    /**
+     * URL of the Gateway API install bundle. Pinning a release other than the bundled
+     * default skips the Kubernetes 1.31 check, since older releases have other requirements.
+     * @default GatewayCrdChannels.STANDARD (Gateway API v1.6.1, standard channel)
+     */
     gatewayApiCrdsUrl?: string;
     cluster?: ICluster;
     /**
@@ -27,14 +39,29 @@ export interface GatewayApiCrdsAddOnProps extends NestedStackProps {
      * manifests are inlined in the CloudFormation template, and the Gateway API v1.6 CRDs
      * are ~720 KB of JSON (~190 KB without descriptions) against the 1 MB template limit.
      * Validation is unaffected; only `kubectl explain` loses its field docs.
+     *
+     * Turning this off only works for bundles whose CRDs each stay under 256 KiB as JSON,
+     * the `last-applied-configuration` annotation limit: the v1.6.1 standard channel fits,
+     * but the experimental channel's HTTPRoute CRD (~292 KiB) does not. Synthesis fails
+     * when a manifest is too large to apply.
      * @default true
      */
     stripSchemaDescriptions?: boolean;
+    /**
+     * What CloudFormation does with the Gateway API manifests (CRDs and the `safe-upgrades`
+     * ValidatingAdmissionPolicy) when it deletes them: on rollback, when a newer bundle no
+     * longer ships a CRD, when the addon is removed, or when the stack is deleted. Deleting a
+     * CRD deletes every object of that kind in the cluster, and these CRDs are shared by
+     * every Gateway API controller, so they are retained by default.
+     * @default RemovalPolicy.RETAIN
+     */
+    removalPolicy?: RemovalPolicy;
 }
 
 const defaultProps: GatewayApiCrdsAddOnProps = {
     gatewayApiCrdsUrl: GatewayCrdChannels.STANDARD,
     stripSchemaDescriptions: true,
+    removalPolicy: RemovalPolicy.RETAIN,
 };
 
 /**
@@ -99,6 +126,7 @@ export class GatewayApiCrdsStack extends NestedStack {
         const cluster = props.cluster;
         const url = props?.gatewayApiCrdsUrl ?? defaultProps.gatewayApiCrdsUrl;
         const strip = props?.stripSchemaDescriptions ?? defaultProps.stripSchemaDescriptions;
+        const removalPolicy = props?.removalPolicy ?? defaultProps.removalPolicy!;
 
         try {
             const yamlDocuments = loadExternalYaml(url!)
@@ -113,16 +141,30 @@ export class GatewayApiCrdsStack extends NestedStack {
                 const manifestName = kind === undefined || kind === 'CustomResourceDefinition'
                     ? `sig-gateway-api-${manifest.metadata.name}`
                     : `sig-gateway-api-${kind.toLowerCase()}-${manifest.metadata.name}`;
+                const body = strip ? stripCrdSchemaDescriptions(manifest) : manifest;
+                const size = Buffer.byteLength(JSON.stringify(body));
+                if (size > MAX_APPLIED_MANIFEST_BYTES) {
+                    throw new Error(`GatewayApiCrdsAddOn: ${manifest.kind} ${manifest.metadata.name} is ${size} bytes as JSON, `
+                        + `over the ${MAX_APPLIED_MANIFEST_BYTES}-byte limit on the last-applied-configuration annotation, `
+                        + `so it can't be applied.`
+                        + (strip ? "" : " Leave stripSchemaDescriptions on (the default) for this bundle."));
+                }
                 // Same construct path as cluster.addManifest (so logical IDs are unchanged), but
                 // with overwrite: the first deploy uses `kubectl apply` instead of `create`, so
                 // Gateway API CRDs that already exist (e.g. TLSRoute from the VPC Lattice
                 // controller v1.x chart, or another installer) are adopted and upgraded
                 // instead of failing with AlreadyExists.
-                return new KubernetesManifest(cluster as unknown as Construct, `manifest-${manifestName}`, {
+                const resource = new KubernetesManifest(cluster as unknown as Construct, `manifest-${manifestName}`, {
                     cluster,
-                    manifest: [strip ? stripCrdSchemaDescriptions(manifest) : manifest],
+                    manifest: [body],
                     overwrite: true,
                 });
+                // Retained by default, so CloudFormation never runs `kubectl delete` on a CRD,
+                // which would delete every object of that kind: not on a rollback (including
+                // CRDs adopted in the same update), not when a newer bundle drops a CRD, and
+                // not when the addon or stack is removed.
+                (resource.node.defaultChild as CustomResource).applyRemovalPolicy(removalPolicy);
+                return resource;
             });
 
         } catch (error) {
@@ -167,10 +209,13 @@ export class GatewayApiCrdsAddOn extends NestedStackAddOn {
             throw new Error("Cluster is required for deployment.");
         }
 
-        // Gateway API v1.5+ CRDs (the default) use CEL rules that need Kubernetes 1.31+.
+        // The bundled Gateway API v1.6.1 CRDs use CEL rules that need Kubernetes 1.31+. A pinned
+        // gatewayApiCrdsUrl is the user's own choice of release, so it isn't checked.
+        const url = this.options?.gatewayApiCrdsUrl ?? defaultProps.gatewayApiCrdsUrl!;
+        const bundled = Object.values(GatewayCrdChannels).includes(url);
         const version = clusterInfo.version?.version;
         const coerced = version && version !== "auto" ? semver.coerce(version) : null;
-        if (coerced && semver.lt(coerced, "1.31.0")) {
+        if (bundled && coerced && semver.lt(coerced, "1.31.0")) {
             userLog.warn(`GatewayApiCrdsAddOn: Gateway API ${GATEWAY_API_VERSION} CRDs need Kubernetes 1.31 or later, `
                 + `but the cluster is ${version}. Pin an older release with \`gatewayApiCrdsUrl\`.`);
         }

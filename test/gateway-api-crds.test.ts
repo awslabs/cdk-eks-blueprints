@@ -160,4 +160,64 @@ describe('GatewayApiCrdsAddOn', () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("need Kubernetes 1.31 or later"));
         warnSpy.mockRestore();
     });
+
+    test("retains the Gateway API manifests by default (no kubectl delete on rollback or removal)", () => {
+        const stack = blueprints.EksBlueprint.builder()
+            .account("123456789012").region("us-west-2").version(KubernetesVersion.V1_34)
+            .addOns(new blueprints.GatewayApiCrdsAddOn())
+            .build(new cdk.App(), 'gateway-api-crds-retain');
+        const resources = Object.entries(Template.fromStack(stack).findResources("Custom::AWSCDK-EKS-KubernetesResource"))
+            .filter(([id]) => /siggatewayapi/i.test(id));
+        expect(resources).toHaveLength(3);
+        resources.forEach(([, r]: [string, any]) => {
+            expect(r.DeletionPolicy).toBe("Retain");
+            expect(r.UpdateReplacePolicy).toBe("Retain");
+        });
+    });
+
+    test("removalPolicy DESTROY restores deletion", () => {
+        const stack = blueprints.EksBlueprint.builder()
+            .account("123456789012").region("us-west-2").version(KubernetesVersion.V1_34)
+            .addOns(new blueprints.GatewayApiCrdsAddOn({ removalPolicy: cdk.RemovalPolicy.DESTROY }))
+            .build(new cdk.App(), 'gateway-api-crds-destroy');
+        const resources = Object.entries(Template.fromStack(stack).findResources("Custom::AWSCDK-EKS-KubernetesResource"))
+            .filter(([id]) => /siggatewayapi/i.test(id));
+        resources.forEach(([, r]: [string, any]) => expect(r.DeletionPolicy).toBe("Delete"));
+    });
+
+    describe("manifest size limit", () => {
+        // A CRD whose schema descriptions alone push it over the 256 KiB annotation limit.
+        const bigCrd = () => {
+            const crd = JSON.parse(JSON.stringify(CRD));
+            crd.spec.versions[0].schema.openAPIV3Schema.description = "x".repeat(300 * 1024);
+            return crd;
+        };
+        const synth = (id: string, props?: blueprints.GatewayApiCrdsAddOnProps) => blueprints.EksBlueprint.builder()
+            .account("123456789012").region("us-west-2").version(KubernetesVersion.V1_34)
+            .addOns(new blueprints.GatewayApiCrdsAddOn(props))
+            .build(new cdk.App(), id);
+
+        test("fails at synth when stripSchemaDescriptions is off and a manifest is too large to apply", () => {
+            loadSpy.mockImplementation(() => [bigCrd()]);
+            expect(() => synth('gateway-api-crds-too-big', { stripSchemaDescriptions: false }))
+                .toThrow(/httproutes.gateway.networking.k8s.io is \d+ bytes as JSON, over the 262144-byte limit.*Leave stripSchemaDescriptions on/);
+        });
+
+        test("the same bundle synthesizes with descriptions stripped", () => {
+            loadSpy.mockImplementation(() => [bigCrd()]);
+            expect(() => synth('gateway-api-crds-big-stripped')).not.toThrow();
+        });
+    });
+
+    test("does not warn about Kubernetes 1.31 when a release is pinned", () => {
+        const warnSpy = jest.spyOn(userLog, 'warn').mockImplementation(() => undefined as any);
+        blueprints.EksBlueprint.builder()
+            .account("123456789012").region("us-west-2").version(KubernetesVersion.V1_30)
+            .addOns(new blueprints.GatewayApiCrdsAddOn({
+                gatewayApiCrdsUrl: "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/standard-install.yaml",
+            }))
+            .build(new cdk.App(), 'gateway-api-crds-pinned-old-k8s');
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("need Kubernetes 1.31 or later"));
+        warnSpy.mockRestore();
+    });
 });
