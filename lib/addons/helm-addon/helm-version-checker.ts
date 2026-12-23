@@ -71,8 +71,16 @@ export function listChartVersions(chart: HelmChartVersion): string[] {
         if (chart.repository!.startsWith("oci:")) {
             return []; // skip for now if OCI repo
         }
-        const helmRepository = loadExternalYaml(chart.repository + "/index.yaml");
-        const versions: string[] = Object.values(helmRepository[0]['entries'][chart.chart])
+        let entries: any[];
+        try {
+            const helmRepository = loadExternalYaml(chart.repository + "/index.yaml");
+            entries = helmRepository[0]?.['entries']?.[chart.chart] ?? [];
+        } catch (e) {
+            // The check is advisory: an unreachable or moved repository must not fail synth.
+            userLog.warn(`Could not read ${chart.repository}/index.yaml to check ${chart.chart}: ${(e as Error).message.split("\n")[0]}`);
+            return [];
+        }
+        const versions: string[] = Object.values(entries)
             .map((e: any) => { return e['version']; });
         // TODO: refactor to support dictionary of keywords that qualify as non-production
         return versions.filter(e => e.includes(".") && !e.includes("beta") && !e.includes("alpha") && !e.includes("dev") && !e.includes("rc"));
