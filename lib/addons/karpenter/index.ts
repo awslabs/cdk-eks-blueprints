@@ -12,6 +12,7 @@ import * as md5 from 'ts-md5';
 import { ClusterInfo } from '../../spi';
 import * as utils from '../../utils';
 
+import { renderBlockDeviceMapping } from './block-device-mapping';
 import { HelmAddOn, HelmAddOnProps, HelmAddOnUserProps } from '../helm-addon';
 import { KarpenterControllerPolicy, KarpenterControllerPolicyBeta } from './iam';
 import { Ec2NodeClassSpec, KARPENTER, NodePoolSpec, RELEASE } from "./types";
@@ -172,7 +173,8 @@ export class KarpenterAddOn extends HelmAddOn {
         if (cluster.ipFamily == IpFamily.IP_V6) {
             metadataOptions.httpProtocolIPv6 = "enabled";
         }
-        const blockDeviceMappings = this.options.ec2NodeClassSpec?.blockDeviceMappings || [];
+        const blockDeviceMappings = (this.options.ec2NodeClassSpec?.blockDeviceMappings ?? [])
+            .map(renderBlockDeviceMapping);
         const detailedMonitoring = this.options.ec2NodeClassSpec?.detailedMonitoring || false;
 
         // Check Kubernetes and Karpenter version compatibility for warning
