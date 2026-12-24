@@ -76,6 +76,9 @@ export interface EbsVolumeMapping {
     snapshotId?: string;
     volumeSize?: string;
     volumeType?: EbsDeviceVolumeType;
+    /** KMS key used to encrypt the volume. */
+    kmsKeyID?: string;
+    /** @deprecated Use kmsKeyID, the field name in the Karpenter CRD. */
     kmsKeyId?: string;
     throughput?: number;
     outpostArn?: string;
