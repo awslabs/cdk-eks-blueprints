@@ -1,11 +1,16 @@
+import { Aws } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
  * IAM policy to grant access to S3 buckets and, optionally, KMS keys
  * https://github.com/awslabs/mountpoint-s3/blob/main/doc/CONFIGURATION.md#iam-permissions
  */
-export function getS3DriverPolicyStatements(bucketNames: string[], kmsArns: string[]): iam.PolicyStatement[] {
-    const arns = bucketNames.map((name) => `arn:aws:s3:::${name}`);
+export function getS3DriverPolicyStatements(
+    bucketNames: string[],
+    kmsArns: string[],
+    partition = Aws.PARTITION
+): iam.PolicyStatement[] {
+    const arns = bucketNames.map((name) => `arn:${partition}:s3:::${name}`);
     const bucketPolicy = [
         new iam.PolicyStatement({
             sid: 'S3MountpointFullBucketAccess',
