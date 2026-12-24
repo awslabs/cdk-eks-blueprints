@@ -10,6 +10,7 @@ import * as utils from "../../utils";
 import { ClusterInfo } from "../../spi";
 import * as semver from "semver";
 import * as assert from "assert";
+import { renderBlockDeviceMapping } from './block-device-mapping';
 import { HelmAddOn, HelmAddOnProps, HelmAddOnUserProps } from "../helm-addon";
 import { KarpenterControllerPolicyV1Groups } from "./iam";
 import { Ec2NodeClassV1Spec, NodePoolV1Spec, KARPENTER, RELEASE } from "./types";
@@ -155,7 +156,8 @@ export class KarpenterV1AddOn extends HelmAddOn {
         if (cluster.ipFamily == IpFamily.IP_V6) {
             metadataOptions.httpProtocolIPv6 = "enabled";
         }
-        const blockDeviceMappings = this.options.ec2NodeClassSpec?.blockDeviceMappings || [];
+        const blockDeviceMappings = (this.options.ec2NodeClassSpec?.blockDeviceMappings ?? [])
+            .map(renderBlockDeviceMapping);
         const detailedMonitoring = this.options.ec2NodeClassSpec?.detailedMonitoring || false;
 
         // Set up the node role and instance profile
