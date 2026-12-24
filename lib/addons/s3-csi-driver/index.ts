@@ -82,8 +82,11 @@ export class S3CSIDriverAddOn extends HelmAddOn {
         });
 
         const s3BucketPolicy = new iam.Policy(cluster, S3_DRIVER_POLICY, {
-            statements:
-                getS3DriverPolicyStatements(this.options.bucketNames, this.options.kmsArns ?? [])
+            statements: getS3DriverPolicyStatements(
+                this.options.bucketNames,
+                this.options.kmsArns ?? [],
+                cluster.stack.partition
+            )
         });
         serviceAccount.role.attachInlinePolicy(s3BucketPolicy);
 
