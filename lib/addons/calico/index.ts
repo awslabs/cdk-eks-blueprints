@@ -1,8 +1,7 @@
-import * as dot from 'dot-object';
 import { merge } from "ts-deepmerge";
 import { ClusterInfo } from "../../spi";
 import { HelmAddOn, HelmAddOnUserProps } from "../helm-addon";
-import { supportsX86 } from '../../utils';
+import { setPath, supportsX86 } from '../../utils';
 
 /**
  * Configuration options for the add-on.
@@ -57,8 +56,8 @@ export class CalicoAddOn extends HelmAddOn {
         const values = this.options.values ?? {};
         const defaultValues = {};
 
-        dot.set("calico.node.resources.requests.memory", "64Mi", defaultValues, true);
-        dot.set("calico.node.resources.limits.memory", "100Mi", defaultValues, true);
+        setPath(defaultValues, "calico.node.resources.requests.memory", "64Mi");
+        setPath(defaultValues, "calico.node.resources.limits.memory", "100Mi");
 
         const merged = merge(defaultValues, values);
 

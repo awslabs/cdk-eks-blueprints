@@ -4,8 +4,7 @@ import { merge } from "ts-deepmerge";
 import { AwsLoadBalancerControllerAddOn } from "..";
 import { ClusterInfo, Values } from "../../spi";
 import { dependable, supportsALL } from "../../utils";
-import { setPath } from "../../utils/object-utils";
-import * as dot from 'dot-object';
+import { getPath, setPath } from "../../utils/object-utils";
 import { HelmAddOn, HelmAddOnUserProps } from "../helm-addon";
 
 
@@ -101,7 +100,7 @@ export class NginxAddOn extends HelmAddOn {
             const certificate = clusterInfo.getResource<ICertificate>(props.certificateResourceName);
             presetAnnotations['service.beta.kubernetes.io/aws-load-balancer-ssl-cert'] = certificate?.certificateArn;
             setPath(values, "controller.service.httpPort.enable", false);
-            const httpPort = dot.pick("controller.service.httpsPort.targetPort", props.values ?? {});
+            const httpPort = getPath(props.values ?? {}, "controller.service.httpsPort.targetPort");
             if(httpPort === undefined) {
                setPath(values, "controller.service.httpsPort.targetPort", 80);
             }

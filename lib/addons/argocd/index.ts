@@ -3,11 +3,10 @@ import { HelmChart, ServiceAccount } from "aws-cdk-lib/aws-eks";
 import { Stack } from 'aws-cdk-lib';
 import * as bcrypt from "bcrypt";
 import { Construct } from "constructs";
-import * as dot from 'dot-object';
 import { merge } from "ts-deepmerge";
 import { SecretProviderClass } from '..';
 import * as spi from "../../spi";
-import { conflictsWithCapabilities, createNamespace, getSecretValue, supportsALL, validateConstraints } from '../../utils';
+import { conflictsWithCapabilities, createNamespace, getSecretValue, mergePath, setPath, supportsALL, validateConstraints } from '../../utils';
 import { HelmAddOn, HelmAddOnUserProps } from '../helm-addon';
 import { ArgoApplication } from './application';
 import { createSecretRef } from './manifest-utils';
@@ -127,7 +126,7 @@ export class ArgoCDAddOn implements spi.ClusterAddOn, spi.ClusterPostDeploy {
         sa.node.addDependency(namespace);
 
         const defaultValues: spi.Values = {};
-        dot.set("server.serviceAccount.create", false, defaultValues);
+        setPath(defaultValues, "server.serviceAccount.create", false);
 
         const secrets = [];
 
@@ -137,19 +136,19 @@ export class ArgoCDAddOn implements spi.ClusterAddOn, spi.ClusterPostDeploy {
         }
         if (this.options.adminPasswordSecretName) {
             const adminSecret = await this.createAdminSecret(clusterInfo.cluster.stack.region);
-            dot.set("configs.secret.argocdServerAdminPassword", adminSecret, defaultValues, true);
+            setPath(defaultValues, "configs.secret.argocdServerAdminPassword", adminSecret);
         }
 
         let secretProviderClass: SecretProviderClass | undefined;
 
         if (secrets.length > 0) {
             secretProviderClass = new SecretProviderClass(clusterInfo, sa, 'blueprints-secret', ...secrets);
-            dot.set('server', secretProviderClass.getVolumeMounts('blueprints-secret-inline'), defaultValues, true);
+            mergePath(defaultValues, 'server', secretProviderClass.getVolumeMounts('blueprints-secret-inline'));
         }
 
         this.getAllRepositories().forEach((repo, index) => {
             const repoName = repo.name ?? index == 0 ? "bootstrap" : `bootstrap-${index}`;
-            dot.set(`configs.repositories.${repoName}`, { url: repo.repoUrl }, defaultValues, true);
+            mergePath(defaultValues, `configs.repositories.${repoName}`, { url: repo.repoUrl });
         });
         
         let values = merge(defaultValues, this.options.values ?? {});
