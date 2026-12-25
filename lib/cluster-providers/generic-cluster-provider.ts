@@ -445,6 +445,9 @@ export class GenericClusterProvider implements ClusterProvider {
                 delete nodegroupOptions.releaseVersion;
                 delete nodeGroup.amiReleaseVersion;
             }
+        } else if (nodeGroup.launchTemplateSpec) {
+            // A referenced template can supply its own AMI. Only pass a type chosen by the caller.
+            nodegroupOptions.amiType = nodeGroup.amiType;
         }
 
         const result = cluster.addNodegroupCapacity(nodeGroup.id + "-ng", nodegroupOptions);
