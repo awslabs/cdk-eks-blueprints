@@ -69,7 +69,7 @@ export class ExternalDnsAddOn extends HelmAddOn {
         sa.addToPrincipalPolicy(
             new PolicyStatement({
                 effect: Effect.ALLOW,
-                actions: ['route53:ChangeResourceRecordSets', 'route53:ListResourceRecordSets'],
+                actions: ['route53:ChangeResourceRecordSets', 'route53:ListResourceRecordSets', 'route53:ListTagsForResources'],
                 resources: hostedZones.map(hostedZone => hostedZone!.hostedZoneArn),
             }),
         );
