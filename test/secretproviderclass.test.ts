@@ -8,6 +8,21 @@ import {
     SecretsStoreAddOn
 } from "../lib";
 import {ServiceAccount} from "aws-cdk-lib/aws-eks";
+import * as iam from "aws-cdk-lib/aws-iam";
+import { Match, Template } from "aws-cdk-lib/assertions";
+import * as yamlUtils from "../lib/utils/yaml-utils";
+
+class PodIdentitySecretAddon implements ClusterAddOn {
+    public deploy(clusterInfo: ClusterInfo): void {
+        const role = new iam.Role(clusterInfo.cluster.stack, "pod-role", {
+            assumedBy: new iam.ServicePrincipal("pods.eks.amazonaws.com"),
+        });
+        blueprints.syncSecretsManagerSecrets(clusterInfo, { roles: [role], namespace: "acme" }, "acme-secrets", [
+            { secretsManagerName: "prod/acme/api-key", kubernetesSecretName: "acme-api-key", keys: "api-key" },
+            { secretsManagerName: "prod/acme/db", kubernetesSecretName: "acme-db", keys: { username: "username", password: "password" } },
+        ]);
+    }
+}
 
 class TestSecretAddon implements ClusterAddOn {
     public deploy(clusterInfo: ClusterInfo): void {
@@ -43,5 +58,60 @@ describe('Unit tests for SecretProviderClass', () => {
         const stringTemplate = JSON.stringify(template);
         const expectedSubstring = "\\\\\\\"objectAlias\\\\\\\":\\\\\\\"aliased-secret-name\\\\\\";
         expect(stringTemplate).toContain(expectedSubstring);
+    });
+
+    describe("Pod Identity", () => {
+        let loadSpy: jest.SpyInstance;
+        beforeEach(() => {
+            // SecretsStoreAddOn fetches the ASCP installer manifest at synth; stub it.
+            loadSpy = jest.spyOn(yamlUtils, 'loadExternalYaml').mockReturnValue(
+                [{ apiVersion: "v1", kind: "ServiceAccount", metadata: { name: "csi-secrets-store-provider-aws", namespace: "kube-system" } }] as any);
+        });
+        afterEach(() => loadSpy.mockRestore());
+
+        const synth = async (id: string) => {
+            const app = new cdk.App();
+            const stack = await new blueprints.EksBlueprint(app, {
+                id, version: "auto", addOns: [new SecretsStoreAddOn(), new PodIdentitySecretAddon()],
+            }).waitForAsyncTasks();
+            return Template.fromStack(stack);
+        };
+
+        test("syncSecretsManagerSecrets builds a Pod Identity SecretProviderClass and grants the roles", async () => {
+            const template = await synth('PodIdentitySecretStack');
+
+            const manifests = Object.values(template.findResources("Custom::AWSCDK-EKS-KubernetesResource"))
+                .map((r: any) => JSON.stringify(r.Properties.Manifest).replace(/\\/g, ""));
+            const spc = manifests.find(m => m.includes('"kind":"SecretProviderClass"'))!;
+            expect(spc).toContain('"namespace":"acme"');
+            expect(spc).toContain('"usePodIdentity":"true"');
+            expect(spc).toContain('"objectAlias":"acme-api-key"');
+            expect(spc).toContain('{"path":"password","objectAlias":"acme-db-password"}');
+            expect(spc).toContain('"secretName":"acme-db","type":"Opaque"');
+            expect(spc).toContain('{"objectName":"acme-db-username","key":"username"}');
+
+            template.hasResourceProperties("AWS::IAM::Policy", {
+                PolicyDocument: Match.objectLike({
+                    Statement: Match.arrayWith([Match.objectLike({
+                        Action: ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+                    })]),
+                }),
+                Roles: [{ Ref: Match.stringLikeRegexp("podrole") }],
+            });
+        });
+
+        test("SecretsStoreAddOn requests tokens for IRSA and Pod Identity and installs ASCP 3.2.0", async () => {
+            const template = await synth('SecretsStoreDefaultsStack');
+
+            template.hasResourceProperties("Custom::AWSCDK-EKS-HelmChart", {
+                Chart: "secrets-store-csi-driver",
+                Version: "1.6.2",
+                Values: Match.serializedJson(Match.objectLike({
+                    tokenRequests: [{ audience: "sts.amazonaws.com" }, { audience: "pods.eks.amazonaws.com" }],
+                })),
+            });
+            expect(loadSpy).toHaveBeenCalledWith(
+                "https://raw.githubusercontent.com/aws/secrets-store-csi-driver-provider-aws/3.2.0/deployment/aws-provider-installer.yaml");
+        });
     });
 });

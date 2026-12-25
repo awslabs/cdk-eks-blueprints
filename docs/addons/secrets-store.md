@@ -65,6 +65,29 @@ const blueprint = blueprints.EksBlueprint.builder()
 4. Updates [IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/create-service-account-iam-policy-and-role.html) `[team-name]-sa` for policies to grant read access to the provided secrets.
 5. Creates a [SecretProviderClass](https://github.com/aws/secrets-store-csi-driver-provider-aws#secretproviderclass-options) `[team-name]-aws-secrets` which tells the AWS provider which secrets can be mounted in an application pod in the provided namespace.
 
+The addon installs Secrets Store CSI Driver `1.6.2` and ASCP `3.2.0`. It configures the driver's `tokenRequests` with the `sts.amazonaws.com` audience (for IRSA) and the `pods.eks.amazonaws.com` audience (for EKS Pod Identity), which ASCP 3.x needs when the driver is installed separately from its chart.
+
+## Using EKS Pod Identity
+
+`SecretProviderClass` accepts either an IRSA `ServiceAccount`, as teams use, or Pod Identity roles. With Pod Identity, the SecretProviderClass sets `usePodIdentity: "true"`, and each role is granted read access to the secrets.
+
+Addons can use the `syncSecretsManagerSecrets` helper. It creates the SecretProviderClass, syncs each Secrets Manager secret into a Kubernetes Secret, and returns the CSI volume and mount to add to every pod that reads them:
+
+```typescript
+const synced = blueprints.syncSecretsManagerSecrets(clusterInfo,
+  { roles: [podIdentityRole], namespace: "my-app", dependsOn: [podIdentityAssociation] },
+  "my-app-secrets",
+  [
+    // Plain-string secret stored under one key.
+    { secretsManagerName: "prod/my-app/api-key", kubernetesSecretName: "my-app-api-key", keys: "api-key" },
+    // JSON secret (e.g. an RDS-managed secret): Kubernetes key -> JMESPath.
+    { secretsManagerName: "prod/my-app/db", kubernetesSecretName: "my-app-db", keys: { username: "username", password: "password" } },
+  ]);
+// Add synced.volume / synced.volumeMount to the pods, then reference the Kubernetes Secrets.
+```
+
+The CSI driver creates and refreshes the Kubernetes Secrets while a pod mounts the volume, so every pod that reads them must mount it. Pod Identity needs `EksPodIdentityAgentAddOn`, which is built in on Auto Mode.
+
 ## Security Considerations
 
 The AWS Secrets Manger and Config Provider provides compatibility for legacy applications that access secrets as mounted files in the pod. Security conscious applications should use the native AWS APIs to fetch secrets and optionally cache them in memory rather than storing them in the file system.

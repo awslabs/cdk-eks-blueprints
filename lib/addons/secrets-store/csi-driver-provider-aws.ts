@@ -15,7 +15,13 @@ export class CsiDriverProviderAws {
     const cluster = clusterInfo.cluster;
 
     let values: Values = {
-      grpcSupportedProviders: 'aws'
+      grpcSupportedProviders: 'aws',
+      // ASCP authenticates with tokens the CSI driver requests for the mounting pod's service
+      // account: `sts.amazonaws.com` for IRSA and `pods.eks.amazonaws.com` for EKS Pod Identity.
+      tokenRequests: [
+        { audience: 'sts.amazonaws.com' },
+        { audience: 'pods.eks.amazonaws.com' },
+      ],
     };
 
     if (typeof(this.props.rotationPollInterval) === 'string') {
