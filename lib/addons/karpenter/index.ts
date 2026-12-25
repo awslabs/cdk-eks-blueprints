@@ -18,6 +18,7 @@ import { Ec2NodeClassSpec, KARPENTER, NodePoolSpec, RELEASE } from "./types";
 
 export * from "./types";
 export * from './karpenter-v1';
+export * from "./dra";
 
 class versionMap {
     private static readonly versionMap: Map<string, string> = new Map([

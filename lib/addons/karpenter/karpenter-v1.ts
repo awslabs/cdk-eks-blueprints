@@ -7,7 +7,7 @@ import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import { merge } from "ts-deepmerge";
 import * as utils from "../../utils";
-import { ClusterInfo } from "../../spi";
+import { ClusterInfo, ClusterPostDeploy, Team } from "../../spi";
 import * as semver from "semver";
 import * as assert from "assert";
 import { HelmAddOn, HelmAddOnProps, HelmAddOnUserProps } from "../helm-addon";
@@ -15,11 +15,16 @@ import { KarpenterControllerPolicyV1Groups } from "./iam";
 import { Ec2NodeClassV1Spec, NodePoolV1Spec, KARPENTER, RELEASE } from "./types";
 import { Cluster as Clusterv2, AccessEntryType } from 'aws-cdk-lib/aws-eks-v2';
 import * as md5 from "ts-md5";
+import { userLog } from "../../utils/log-utils";
+import {
+    KarpenterDraProps, MIN_KARPENTER_CONSUMABLE_CAPACITY_K8S_VERSION, MIN_KARPENTER_DRA_K8S_VERSION,
+    MIN_KARPENTER_DRA_VERSION, NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION, resolveKarpenterDraGates, setKarpenterDraState,
+} from "./dra";
 
 const defaultProps: HelmAddOnProps = {
     name: KARPENTER,
     namespace: "kube-system",
-    version: "1.13.0",
+    version: "1.15.3",
     chart: KARPENTER,
     release: KARPENTER,
     repository: "oci://public.ecr.aws/karpenter/karpenter",
@@ -81,13 +86,24 @@ export interface KarpenterV1AddOnProps extends HelmAddOnUserProps {
      * @default "oci://public.ecr.aws/karpenter/karpenter-crd"
      */
     crdRepository?: string;
+
+    /**
+     * Dynamic Resource Allocation (DRA) dynamic provisioning (Alpha, Karpenter >= 1.15,
+     * Kubernetes >= 1.34). Enables Karpenter's AWS DRA feature gates so it can scale up from
+     * zero for pods requesting NVIDIA GPUs or EFA devices via ResourceClaims. Raw
+     * `values.settings.enableDRA` / `values.settings.awsFeatureGates` are also honored.
+     *
+     * @see https://karpenter.sh/docs/tasks/dra/
+     * @default - DRA dynamic provisioning disabled (DRA pods can only use existing capacity)
+     */
+    dra?: KarpenterDraProps;
 }
 
 /**
  * Implementation of the Karpenter add-on
  */
 @utils.supportsALL
-export class KarpenterV1AddOn extends HelmAddOn {
+export class KarpenterV1AddOn extends HelmAddOn implements ClusterPostDeploy {
     readonly options: KarpenterV1AddOnProps;
 
     constructor(props?: KarpenterV1AddOnProps) {
@@ -247,6 +263,9 @@ export class KarpenterV1AddOn extends HelmAddOn {
 
         utils.setPath(values, "settings", merge(globalSettings, values?.settings ?? {}));
 
+        // DRA dynamic provisioning (Karpenter >= 1.15)
+        const draGates = this.configureDra(clusterInfo, values);
+
         // Let Helm create the service account if using pod identity
         const saValues = {
             serviceAccount: { create: podIdentity, name: RELEASE, annotations: saAnnotation },
@@ -321,11 +340,17 @@ export class KarpenterV1AddOn extends HelmAddOn {
             // Deploy AWSNodeTemplate (Alpha) or EC2NodeClass (Beta) CRD based on the Karpenter Version
             if (this.options.ec2NodeClassSpec) {
                 let ec2Node;
+                const ec2NodeClassAnnotations: { [key: string]: string } = {};
+                if (this.options.dra?.nvidiaConsumableCapacity !== undefined) {
+                    ec2NodeClassAnnotations[NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION] = `${this.options.dra.nvidiaConsumableCapacity}`;
+                }
 
                 ec2Node = {
                     apiVersion: "karpenter.k8s.aws/v1",
                     kind: "EC2NodeClass",
-                    metadata: { name: "default-ec2nodeclass" },
+                    metadata: Object.keys(ec2NodeClassAnnotations).length > 0
+                        ? { name: "default-ec2nodeclass", annotations: ec2NodeClassAnnotations }
+                        : { name: "default-ec2nodeclass" },
                     spec: {
                         amiFamily: amiFamily,
                         subnetSelectorTerms: subnetSelectorTerms,
@@ -357,7 +382,80 @@ export class KarpenterV1AddOn extends HelmAddOn {
             }
         }
 
+        setKarpenterDraState(clusterInfo, { version: this.options.version!, ...draGates });
+
         return Promise.resolve(karpenterChart);
+    }
+
+    /**
+     * Once all addons are scheduled, warn when a Karpenter DRA gate is on but the matching
+     * DRA driver is not part of the blueprint: Karpenter would launch nodes for ResourceClaims
+     * that no driver can serve. Drivers installed outside the blueprint are not detected,
+     * so this is only a warning.
+     */
+    postDeploy(clusterInfo: ClusterInfo, _teams: Team[]): void {
+        const gates = resolveKarpenterDraGates(this.options.dra, this.options.values ?? {});
+        if (gates.nvidiaGpu && !clusterInfo.getProvisionedAddOn("GpuOperatorAddon")) {
+            userLog.warn("KarpenterV1AddOn: DRA NVIDIA GPU dynamic provisioning is enabled but GpuOperatorAddon "
+                + "is not in this blueprint. Ensure the NVIDIA DRA driver (gpu.nvidia.com) runs on the DRA "
+                + "NodePools, or Karpenter will launch nodes that can never serve the claims.");
+        }
+        if (gates.efa && !clusterInfo.getProvisionedAddOn("DranetAddOn")) {
+            userLog.warn("KarpenterV1AddOn: DRA EFA dynamic provisioning is enabled but DranetAddOn is not in this "
+                + "blueprint. Ensure the EFA DRA driver (DRANET) runs on the DRA NodePools, or Karpenter will "
+                + "launch nodes that can never serve the claims.");
+        }
+    }
+
+    /**
+     * Validates the DRA options and maps them onto the chart's AWS feature gates.
+     * Uses the per-driver gates rather than `settings.enableDRA`, which the chart refuses to
+     * render together with `awsFeatureGates` or `ignoreDRARequests`. Enabling either gate makes
+     * Karpenter set `IGNORE_DRA_REQUESTS=false` itself.
+     */
+    private configureDra(clusterInfo: ClusterInfo, values: any): { nvidiaGpu: boolean; efa: boolean } {
+        const dra = this.options.dra;
+        const settings = values.settings ?? {};
+        const gates = resolveKarpenterDraGates(dra, values);
+
+        if (dra && settings.enableDRA !== undefined && (dra.nvidiaGpu !== undefined || dra.efa !== undefined)) {
+            throw new Error("KarpenterV1AddOn: `dra.nvidiaGpu`/`dra.efa` cannot be combined with "
+                + "`values.settings.enableDRA` (the chart fails to render). Use one or the other.");
+        }
+
+        const consumable = dra?.nvidiaConsumableCapacity;
+        if (!gates.nvidiaGpu && !gates.efa && consumable === undefined) {
+            return gates;
+        }
+
+        assert(semver.gte(semver.coerce(this.options.version!)!, MIN_KARPENTER_DRA_VERSION),
+            `KarpenterV1AddOn: DRA dynamic provisioning requires Karpenter >= ${MIN_KARPENTER_DRA_VERSION}. `
+            + `Current version: ${this.options.version}`);
+
+        const k8s = clusterInfo.version?.version;
+        const k8sVersion = k8s && k8s !== "auto" ? semver.coerce(k8s) : null;
+        assert(!k8sVersion || semver.gte(k8sVersion, MIN_KARPENTER_DRA_K8S_VERSION),
+            `KarpenterV1AddOn: DRA dynamic provisioning requires Kubernetes >= ${MIN_KARPENTER_DRA_K8S_VERSION}. `
+            + `Current version: ${k8s}`);
+
+        if (consumable !== undefined) {
+            assert(gates.nvidiaGpu,
+                "KarpenterV1AddOn: `dra.nvidiaConsumableCapacity` requires NVIDIA GPU DRA (`dra.nvidiaGpu: true`).");
+            assert(!k8sVersion || semver.gte(k8sVersion, MIN_KARPENTER_CONSUMABLE_CAPACITY_K8S_VERSION),
+                `KarpenterV1AddOn: \`dra.nvidiaConsumableCapacity\` (GPU time-slicing) requires Kubernetes >= `
+                + `${MIN_KARPENTER_CONSUMABLE_CAPACITY_K8S_VERSION}. Current version: ${k8s}`);
+            assert(this.options.nodePoolSpec && this.options.ec2NodeClassSpec,
+                "KarpenterV1AddOn: `dra.nvidiaConsumableCapacity` annotates the default EC2NodeClass, so "
+                + "`nodePoolSpec` and `ec2NodeClassSpec` must be set.");
+        }
+
+        if (dra?.nvidiaGpu !== undefined) {
+            utils.setPath(values, "settings.awsFeatureGates.draNVIDIAGPU", dra.nvidiaGpu);
+        }
+        if (dra?.efa !== undefined) {
+            utils.setPath(values, "settings.awsFeatureGates.draEFA", dra.efa);
+        }
+        return gates;
     }
 
     /**
