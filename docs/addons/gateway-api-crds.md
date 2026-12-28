@@ -71,9 +71,12 @@ new blueprints.addons.GatewayApiCrdsAddOn({
 
 The v1.3.0 experimental channel ships `XListenerSet` (`xlistenersets.gateway.networking.x-k8s.io`), but v1.6.1 replaces it with the standard `ListenerSet` and no longer ships it.
 
-When a CRD drops out of the bundle, CloudFormation removes its resource, using the deletion policy from the *previous* template. Clusters that deployed v1.3.0 with an earlier version of this add-on had no `Retain` policy, so upgrading directly **deletes the `XListenerSet` CRD and every XListenerSet in it**. Do one of the following:
+When a CRD drops out of the bundle, CloudFormation removes its resource, using the deletion policy from the *previous* template. Clusters that deployed v1.3.0 with an earlier version of this add-on had no `Retain` policy, so upgrading directly **deletes the `XListenerSet` CRD and every XListenerSet in it**.
 
-- **Move to `ListenerSet` first.** Recreate your XListenerSets as `ListenerSet` (`gateway.networking.k8s.io/v1`), then upgrade.
-- **Upgrade in two deployments, keeping the CRD:**
-  1. Deploy this version of the add-on with `gatewayApiCrdsUrl` pinned to `https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/experimental-install.yaml`. The CRDs stay at v1.3.0 (re-applied with their descriptions stripped), and CloudFormation records the `Retain` policy.
-  2. Remove the pin and deploy again. CloudFormation then drops the `XListenerSet` resource without deleting the CRD, and you can migrate and delete it yourself later.
+The v1.3.0 experimental channel doesn't serve `ListenerSet`, so you can't move your objects to it before upgrading. Upgrade in two deployments instead, keeping the CRD:
+
+1. Deploy this version of the add-on with `gatewayApiCrdsUrl` pinned to `https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/experimental-install.yaml`. The CRDs stay at v1.3.0 (re-applied with their descriptions stripped), and CloudFormation records the `Retain` policy.
+2. Remove the pin and deploy again. CloudFormation drops the `XListenerSet` resource without deleting the CRD, and v1.6.1 adds the `ListenerSet` CRD. Your XListenerSets are still there.
+3. Recreate them as `ListenerSet` (`gateway.networking.k8s.io/v1`). Once your controller has moved to `ListenerSet`, delete the XListenerSets and then the `xlistenersets.gateway.networking.x-k8s.io` CRD.
+
+If you'd rather upgrade in one deployment, back up your XListenerSets first (`kubectl get xlistenersets -A -o yaml`), and expect them to be deleted until you recreate them as `ListenerSet`.
