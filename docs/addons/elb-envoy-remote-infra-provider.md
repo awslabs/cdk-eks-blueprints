@@ -8,7 +8,7 @@ The `ElbEnvoyRemoteInfraProviderAddOn` runs [Envoy Gateway](https://gateway.envo
 
 ## What it installs
 
-- The provider Helm chart (`oci://public.ecr.aws/aws-elb-proxy/elb-envoy-remote-infra-provider-chart`, default `1.0.0`). It contains the `ELBProxyConfiguration` CRD and the sidecar RBAC.
+- The provider Helm chart (`oci://public.ecr.aws/aws-elb-proxy/elb-envoy-remote-infra-provider-chart`, default `1.0.1`). It contains the `ELBProxyConfiguration` CRD and the sidecar RBAC.
 - Envoy Gateway's own CRDs (`oci://docker.io/envoyproxy/gateway-crds-helm`, with Gateway API CRDs disabled).
 - Envoy Gateway (`oci://docker.io/envoyproxy/gateway-helm`, default `v1.10.0`, installed with `skipCrds`) in `envoy-gateway-system`.
   - It is configured as a remote infrastructure provider over a Unix socket, with leader election disabled as upstream requires.
@@ -38,7 +38,7 @@ blueprints.EksBlueprint.builder()
 
 | Prop | Default | Description |
 |------|---------|-------------|
-| `version` | `1.0.0` | Provider chart version. The sidecar image tag defaults to `v<version>`. |
+| `version` | `1.0.1` | Provider chart version (1.0.1 or later: the 1.0.0 chart can't be installed through CDK). The sidecar image tag defaults to `v<version>`. |
 | `envoyGatewayVersion` | `v1.10.0` | Envoy Gateway chart version. Upgrade it together with `version`, following the [compatibility matrix](https://github.com/aws/elb-envoy-remote-infra-provider/blob/main/docs/compatibility.md). |
 | `envoyGatewayNamespace` | `envoy-gateway-system` | Namespace Envoy Gateway runs in. |
 | `envoyGatewayValues` | `{}` | Extra Envoy Gateway Helm values, deep-merged over the generated ones. |

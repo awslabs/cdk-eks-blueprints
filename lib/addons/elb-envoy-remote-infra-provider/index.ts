@@ -25,7 +25,7 @@ const PROBE = ["/usr/local/bin/elb-envoy-remote-infra-provider", "probe", `--soc
  */
 export interface ElbEnvoyRemoteInfraProviderAddOnProps extends HelmAddOnUserProps {
   /**
-   * Envoy Gateway Helm chart version. Controller v1.0.0 is built and tested against
+   * Envoy Gateway Helm chart version. Controller v1.0.1 is built and tested against
    * Envoy Gateway v1.10. Upgrade both together, following the upstream compatibility matrix.
    * @default "v1.10.0"
    */
@@ -70,7 +70,7 @@ const defaultProps: HelmAddOnProps & ElbEnvoyRemoteInfraProviderAddOnProps = {
   name: "elb-envoy-remote-infra-provider",
   namespace: "elb-envoy-remote-infra-provider-system",
   chart: "elb-envoy-remote-infra-provider-chart",
-  version: "1.0.0",
+  version: "1.0.1",
   release: "elb-envoy-remote-infra-provider",
   repository: "oci://public.ecr.aws/aws-elb-proxy/elb-envoy-remote-infra-provider-chart",
   envoyGatewayVersion: "v1.10.0",

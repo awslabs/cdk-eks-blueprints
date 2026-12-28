@@ -9,14 +9,14 @@ const MANAGED_BY_TAG = "gateway.elbproxy.aws/managed-by";
 
 /**
  * Controller IAM policy for elb-envoy-remote-infra-provider, mirroring upstream
- * `k8s/iam-policy.json` (v1.0.0). Write access is scoped to resources tagged
+ * `k8s/iam-policy.json` (v1.0.1). Write access is scoped to resources tagged
  * `gateway.elbproxy.aws/managed-by`. The one exception is ingress rules on node security
  * groups tagged `kubernetes.io/cluster/<clusterName>`.
  *
  * `clusterName` may be a token, so the condition key that embeds it is resolved through
  * {@link CfnJson}.
  *
- * @see https://github.com/aws/elb-envoy-remote-infra-provider/blob/v1.0.0/k8s/iam-policy.json
+ * @see https://github.com/aws/elb-envoy-remote-infra-provider/blob/v1.0.1/k8s/iam-policy.json
  */
 export function elbEnvoyControllerPolicyDocument(scope: Construct, clusterName: string): iam.PolicyDocument {
   const managedResource = { Null: { [`aws:ResourceTag/${MANAGED_BY_TAG}`]: "false" } };

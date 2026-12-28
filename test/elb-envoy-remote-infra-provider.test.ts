@@ -31,7 +31,7 @@ describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
 
     const build = (id: string, addOn = new blueprints.ElbEnvoyRemoteInfraProviderAddOn()) =>
         baseBuilder()
-            .addOns(new blueprints.EksPodIdentityAgentAddOn(), new blueprints.GatewayApiCrdsAddOn(), addOn)
+            .addOns(new blueprints.EksPodIdentityAgentAddOn("v1.3.0-eksbuild.1"), new blueprints.GatewayApiCrdsAddOn(), addOn)
             .build(new cdk.App(), id);
 
     test("installs the provider chart and Envoy Gateway in remote-infrastructure mode", () => {
@@ -39,7 +39,7 @@ describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
 
         const provider = helmChart(template, "elb-envoy-remote-infra-provider-chart");
         expect(provider.Properties.Repository).toBe("oci://public.ecr.aws/aws-elb-proxy/elb-envoy-remote-infra-provider-chart");
-        expect(provider.Properties.Version).toBe("1.0.0");
+        expect(provider.Properties.Version).toBe("1.0.1");
 
         const eg = helmChart(template, "gateway-helm");
         expect(eg.Properties.Version).toBe("v1.10.0");
@@ -51,7 +51,7 @@ describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
         expect(values).toContain('"infrastructure":{"type":"Remote"');
         expect(values).toContain('"path":"/var/run/elb-envoy-remote-infra-provider/server.sock"');
         expect(values).toContain('"restartPolicy":"Always"');
-        expect(values).toContain('elb-envoy-remote-infra-provider:v1.0.0');
+        expect(values).toContain('elb-envoy-remote-infra-provider:v1.0.1');
         expect(values).toContain('--aws-region=us-west-2');
         expect(values).toContain('--cluster-name=');
         expect(values).toContain('--aws-vpc-id=');
@@ -100,7 +100,7 @@ describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
 
     test("requires GatewayApiCrdsAddOn", () => {
         expect(() => baseBuilder()
-            .addOns(new blueprints.EksPodIdentityAgentAddOn(), new blueprints.ElbEnvoyRemoteInfraProviderAddOn())
+            .addOns(new blueprints.EksPodIdentityAgentAddOn("v1.3.0-eksbuild.1"), new blueprints.ElbEnvoyRemoteInfraProviderAddOn())
             .build(new cdk.App(), 'elb-envoy-no-crds')
         ).toThrow(/Missing a dependency for GatewayApiCrdsAddOn/);
     });
