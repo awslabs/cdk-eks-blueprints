@@ -7,7 +7,7 @@ import {
     SecretProviderClass,
     SecretsStoreAddOn
 } from "../lib";
-import {ServiceAccount} from "aws-cdk-lib/aws-eks";
+import {IdentityType, ServiceAccount} from "aws-cdk-lib/aws-eks";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import * as yamlUtils from "../lib/utils/yaml-utils";
@@ -21,6 +21,15 @@ class PodIdentitySecretAddon implements ClusterAddOn {
             { secretsManagerName: "prod/acme/api-key", kubernetesSecretName: "acme-api-key", keys: "api-key" },
             { secretsManagerName: "prod/acme/db", kubernetesSecretName: "acme-db", keys: { username: "username", password: "password" } },
         ]);
+    }
+}
+
+class PodIdentityServiceAccountSecretAddon implements ClusterAddOn {
+    public deploy(clusterInfo: ClusterInfo): void {
+        // What createServiceAccount(..., "pod-identity") builds: CDK adds an `Association` child.
+        const sa = clusterInfo.cluster.addServiceAccount("pi-sa", { name: "acme-pi-sa", namespace: "acme", identityType: IdentityType.POD_IDENTITY });
+        new SecretProviderClass(clusterInfo, sa, "acme-pi-sa-secrets",
+            { secretProvider: new GenerateSecretManagerProvider("acme-pi-secret", "pi-secret-name") });
     }
 }
 
@@ -69,13 +78,14 @@ describe('Unit tests for SecretProviderClass', () => {
         });
         afterEach(() => loadSpy.mockRestore());
 
-        const synth = async (id: string) => {
+        const agent = () => new blueprints.EksPodIdentityAgentAddOn("v1.3.0-eksbuild.1");
+        const synth = async (id: string, addOns: ClusterAddOn[] = [new SecretsStoreAddOn(), new PodIdentitySecretAddon(), agent()]) => {
             const app = new cdk.App();
-            const stack = await new blueprints.EksBlueprint(app, {
-                id, version: "auto", addOns: [new SecretsStoreAddOn(), new PodIdentitySecretAddon()],
-            }).waitForAsyncTasks();
+            const stack = await new blueprints.EksBlueprint(app, { id, version: "auto", addOns }).waitForAsyncTasks();
             return Template.fromStack(stack);
         };
+        const manifestsOf = (template: Template) => Object.values(template.findResources("Custom::AWSCDK-EKS-KubernetesResource"))
+            .map((r: any) => JSON.stringify(r.Properties.Manifest).replace(/\\/g, ""));
 
         test("syncSecretsManagerSecrets builds a Pod Identity SecretProviderClass and grants the roles", async () => {
             const template = await synth('PodIdentitySecretStack');
@@ -112,6 +122,44 @@ describe('Unit tests for SecretProviderClass', () => {
             });
             expect(loadSpy).toHaveBeenCalledWith(
                 "https://raw.githubusercontent.com/aws/secrets-store-csi-driver-provider-aws/3.2.0/deployment/aws-provider-installer.yaml");
+        });
+
+        test("a Pod Identity ServiceAccount gets a usePodIdentity SecretProviderClass", async () => {
+            const template = await synth('PodIdentitySaSecretStack', [new SecretsStoreAddOn(), new PodIdentityServiceAccountSecretAddon(), agent()]);
+            const spc = manifestsOf(template).find(m => m.includes('"name":"acme-pi-sa-secrets"'))!;
+            expect(spc).toContain('"usePodIdentity":"true"');
+            expect(spc).toContain('"namespace":"acme"');
+        });
+
+        test("an IRSA ServiceAccount does not set usePodIdentity", async () => {
+            const template = await synth('IrsaSaSecretStack', [new SecretsStoreAddOn(), new TestSecretAddon()]);
+            const spc = manifestsOf(template).find(m => m.includes('"name":"acme-aws-secrets"'))!;
+            expect(spc).not.toContain("usePodIdentity");
+        });
+
+        test("Pod Identity requires the EKS Pod Identity Agent", async () => {
+            await expect(synth('PodIdentityNoAgentStack', [new SecretsStoreAddOn(), new PodIdentitySecretAddon()]))
+                .rejects.toThrow(/requires EksPodIdentityAgentAddOn/);
+            // Agent listed after the add-on that creates the SecretProviderClass: still found.
+            await synth('PodIdentityAgentLastStack', [new SecretsStoreAddOn(), new PodIdentitySecretAddon(), agent()]);
+        });
+
+        test("user tokenRequests are not duplicated", async () => {
+            const template = await synth('SecretsStoreTokenRequestsStack', [new SecretsStoreAddOn({
+                values: { tokenRequests: [{ audience: "sts.amazonaws.com", expirationSeconds: 3600 }, { audience: "pods.eks.amazonaws.com" }] },
+            })]);
+            template.hasResourceProperties("Custom::AWSCDK-EKS-HelmChart", {
+                Chart: "secrets-store-csi-driver",
+                Values: Match.serializedJson(Match.objectLike({
+                    tokenRequests: [{ audience: "sts.amazonaws.com", expirationSeconds: 3600 }, { audience: "pods.eks.amazonaws.com" }],
+                })),
+            });
+        });
+
+        test("the driver chart rolls after the ASCP DaemonSet", async () => {
+            const template = await synth('SecretsStoreOrderStack', [new SecretsStoreAddOn()]);
+            const chart = Object.values(template.findResources("Custom::AWSCDK-EKS-HelmChart", { Properties: { Chart: "secrets-store-csi-driver" } }))[0] as any;
+            expect(chart.DependsOn).toEqual(expect.arrayContaining([expect.stringMatching(/SecretsStoreCsiDriverProviderAws/)]));
         });
     });
 });

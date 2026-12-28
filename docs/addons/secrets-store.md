@@ -69,7 +69,7 @@ The addon installs Secrets Store CSI Driver `1.6.2` and ASCP `3.2.0`. It configu
 
 ## Using EKS Pod Identity
 
-`SecretProviderClass` accepts either an IRSA `ServiceAccount`, as teams use, or Pod Identity roles. With Pod Identity, the SecretProviderClass sets `usePodIdentity: "true"`, and each role is granted read access to the secrets.
+`SecretProviderClass` accepts either a `ServiceAccount` or Pod Identity roles (`{ roles, namespace, dependsOn? }`). A `ServiceAccount` created with `identityType: IdentityType.POD_IDENTITY` is detected and treated as Pod Identity. With Pod Identity, the SecretProviderClass sets `usePodIdentity: "true"`, and each role is granted read access to the secrets. Synth fails if `EksPodIdentityAgentAddOn` isn't in the blueprint (except on Auto Mode, which runs the agent itself).
 
 Addons can use the `syncSecretsManagerSecrets` helper. It creates the SecretProviderClass, syncs each Secrets Manager secret into a Kubernetes Secret, and returns the CSI volume and mount to add to every pod that reads them:
 
@@ -87,6 +87,18 @@ const synced = blueprints.syncSecretsManagerSecrets(clusterInfo,
 ```
 
 The CSI driver creates and refreshes the Kubernetes Secrets while a pod mounts the volume, so every pod that reads them must mount it. Pod Identity needs `EksPodIdentityAgentAddOn`, which is built in on Auto Mode.
+
+`secretsManagerName` must be the secret's name, not an ARN.
+
+If you set `tokenRequests` in `values` yourself, the add-on keeps your entries and adds only the default audiences you left out.
+
+## Upgrading from ASCP 0.3.x
+
+Earlier versions of this add-on installed ASCP `0.3.11`. ASCP 1.0 and later moved its socket from `/etc/kubernetes/secrets-store-csi-providers` to `/var/run/secrets-store-csi-providers`, and the CSI driver keeps its provider connection until it restarts. The add-on applies the ASCP DaemonSet before upgrading the driver chart, so the driver restarts against the new socket. If mounts fail after the upgrade with a provider connection error, restart the driver:
+
+```bash
+kubectl -n kube-system rollout restart daemonset -l app=secrets-store-csi-driver
+```
 
 ## Security Considerations
 

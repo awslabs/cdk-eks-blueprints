@@ -6,7 +6,7 @@ import { CfnOutput } from 'aws-cdk-lib';
 import { Construct } from "constructs";
 import * as assert from "assert";
 import { SecretsStoreAddOn } from '../..';
-import { ClusterInfo, Values } from '../../spi';
+import { ClusterAddOn, ClusterInfo, Values } from '../../spi';
 import { SecretProvider } from './secret-provider';
 
 /**
@@ -148,6 +148,15 @@ function isPodIdentityAccess(access: ServiceAccount | PodIdentitySecretAccess): 
     return Array.isArray((access as PodIdentitySecretAccess).roles);
 }
 
+/**
+ * True when the mounting pods authenticate with EKS Pod Identity: either explicit
+ * {@link PodIdentitySecretAccess}, or a ServiceAccount created with
+ * `identityType: IdentityType.POD_IDENTITY`, which CDK gives an `Association` child.
+ */
+function usesPodIdentity(access: ServiceAccount | PodIdentitySecretAccess): boolean {
+    return isPodIdentityAccess(access) || access.node.tryFindChild('Association') !== undefined;
+}
+
 export class SecretProviderClass {
 
     private parameterObjects: ParameterObject[];
@@ -206,6 +215,7 @@ export class SecretProviderClass {
         const secretsDriverPromise = this.clusterInfo.getScheduledAddOn(SecretsStoreAddOn.name);
         assert(secretsDriverPromise != null, 'SecretsStoreAddOn is required to setup secrets but is not provided in the add-ons.');
 
+        this.assertPodIdentityAgent();
         this.addPolicyToServiceAccount();
 
         // Create and apply SecretProviderClass manifest
@@ -271,6 +281,27 @@ export class SecretProviderClass {
         });
     }
 
+    /**
+     * Without the agent, Pod Identity credentials never reach the pod and every mount fails.
+     * Auto Mode runs the agent itself. Checks the blueprint's add-on list rather than the
+     * scheduled add-ons, so add-on order doesn't matter.
+     */
+    private assertPodIdentityAgent() {
+        if (!usesPodIdentity(this.serviceAccount) || this.clusterInfo.autoMode) {
+            return;
+        }
+        let addOns: ClusterAddOn[] | undefined;
+        try {
+            addOns = this.clusterInfo.getResourceContext()?.blueprintProps?.addOns;
+        } catch {
+            addOns = undefined;
+        }
+        const found = addOns?.some(addOn => addOn.constructor.name === "EksPodIdentityAgentAddOn")
+            ?? this.clusterInfo.getScheduledAddOn("EksPodIdentityAgentAddOn") !== undefined;
+        assert(found, `SecretProviderClass ${this.secretProviderClassName} uses EKS Pod Identity, `
+            + "which requires EksPodIdentityAgentAddOn (built in on Auto Mode).");
+    }
+
     private grantees(): IGrantable[] {
         return isPodIdentityAccess(this.serviceAccount) ? this.serviceAccount.roles : [this.serviceAccount];
     }
@@ -284,8 +315,9 @@ export class SecretProviderClass {
     protected createSecretProviderClass(csiDriver: Construct): Construct {
         const cluster = this.clusterInfo.cluster;
         const secretProviderClass = this.secretProviderClassName;
-        const podIdentity = isPodIdentityAccess(this.serviceAccount);
-        const namespace = podIdentity
+        const explicitAccess = isPodIdentityAccess(this.serviceAccount);
+        const podIdentity = usesPodIdentity(this.serviceAccount);
+        const namespace = explicitAccess
             ? (this.serviceAccount as PodIdentitySecretAccess).namespace
             : (this.serviceAccount as ServiceAccount).serviceAccountNamespace;
         const parameters: Values = { objects: JSON.stringify(this.parameterObjects) };
@@ -306,13 +338,13 @@ export class SecretProviderClass {
             }
         });
 
-        if (podIdentity) {
+        if (explicitAccess) {
             secretProviderClassManifest.node.addDependency(csiDriver, ...((this.serviceAccount as PodIdentitySecretAccess).dependsOn ?? []));
         } else {
             secretProviderClassManifest.node.addDependency(this.serviceAccount as ServiceAccount, csiDriver);
         }
 
-        const outputId = podIdentity
+        const outputId = explicitAccess
             ? `${namespace}-${secretProviderClass}-secret-provider-class`
             : `${(this.serviceAccount as ServiceAccount).serviceAccountName}-secret-provider-class `;
         new CfnOutput(cluster.stack, outputId, {

@@ -7,7 +7,7 @@ import { LookupSecretsManagerSecretByName } from "./secret-provider";
  * A Secrets Manager secret synced into a Kubernetes Secret by the Secrets Store CSI driver.
  */
 export interface SyncedSecretsManagerSecret {
-    /** Name (or partial ARN) of the existing Secrets Manager secret. */
+    /** Name of the existing Secrets Manager secret (not an ARN). */
     readonly secretsManagerName: string;
     /** Name of the Kubernetes Secret to create in the pods' namespace. */
     readonly kubernetesSecretName: string;
