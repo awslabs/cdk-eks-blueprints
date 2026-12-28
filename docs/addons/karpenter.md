@@ -222,6 +222,44 @@ EOF
 
 If you choose to create NodePool and EC2NodeClass manually, you **MUST** provide the tags that match the subnet and the security group from the Blueprints EKS cluster that you plan to use.
 
+## Dynamic Resource Allocation (DRA) provisioning
+
+Starting with Karpenter **v1.15** (the `KarpenterV1AddOn` default is `1.15.3`), Karpenter can **dynamically provision** (scale from zero) nodes for pods that request devices through DRA `ResourceClaim`s. This feature is **Alpha and off by default**. Without it, Karpenter only binds DRA pods to existing (static) capacity.
+
+Enable it per driver with the typed `dra` option. The add-on sets the chart's AWS feature gates (`settings.awsFeatureGates.draNVIDIAGPU` / `draEFA`), and Karpenter then sets `IGNORE_DRA_REQUESTS=false` itself:
+
+```typescript
+const karpenterAddOn = new blueprints.addons.KarpenterV1AddOn({
+  nodePoolSpec,               // no DRA-specific NodePool / EC2NodeClass fields are needed
+  ec2NodeClassSpec: nodeClassSpec,
+  dra: {
+    nvidiaGpu: true,          // needs the NVIDIA DRA driver (gpu.nvidia.com) on the DRA nodes
+    efa: true,                // needs the EFA DRA driver (DRANET, dra.net) on the DRA nodes
+    // nvidiaConsumableCapacity: 4, // GPU time-slicing (K8s 1.36+): annotates the default EC2NodeClass
+  },
+});
+```
+
+Requirements and limitations:
+
+- Karpenter **>= 1.15.0** and Kubernetes **>= 1.34**. Both are enforced at synth time.
+- Only **whole NVIDIA GPUs** (`gpu.nvidia.com`) and **EFA** (`efa.networking.k8s.aws` DeviceClass) are supported.
+- **Neuron, MIG (`mig.nvidia.com`), ComputeDomains (`compute-domain.nvidia.com`) and custom drivers** still need static capacity.
+- Karpenter uses built-in, per-instance-type device metadata, so a new instance family needs a new Karpenter release.
+- `nvidiaConsumableCapacity` (GPU time-slicing):
+  - Requires `nvidiaGpu` and Kubernetes **1.36+**.
+  - Requires `nodePoolSpec`/`ec2NodeClassSpec`, because it sets the `karpenter.k8s.aws/nvidia-consumable-capacity` annotation on the default EC2NodeClass.
+  - Must match the NVIDIA driver's `consumableShares` setting.
+  - Must be `"disabled"`, `"memory"`, `"unlimited"`, or a whole number of 1 or more; anything else fails synth, because Karpenter would mark the EC2NodeClass not ready.
+- Raw Helm values `settings.enableDRA` (which turns on every AWS DRA gate) or `settings.awsFeatureGates.*` are also honored. However, `settings.enableDRA` cannot be combined with `dra.nvidiaGpu`/`dra.efa`, because the chart refuses to render that combination.
+- The DRA driver for each gate you enable must run on the nodes Karpenter launches. Otherwise Karpenter launches nodes that can never serve the claim. The add-on warns when no matching driver add-on is in the blueprint (it matches add-ons by id, so a driver add-on with a custom id, or a driver installed outside the blueprint, still triggers the warning).
+- Keep DRA and device-plugin NodePools apart with labels/nodeSelectors, because the DRA metadata applies to every NodePool that allows those instance types.
+- The NVIDIA kubelet plugin needs the `nvidia.com/gpu.present=true` node label. The AL2023 NVIDIA AMI sets it; with other AMIs, add it to the NodePool labels.
+- For EFA, leave the EC2NodeClass `networkInterfaces` unset. If EFA runs on GPU nodes, give DRANET a toleration for the `nvidia.com/gpu` taint.
+- If you upgrade the Karpenter release by hand, `helm upgrade --reuse-values` fails because older charts default `ignoreDRARequests` to `true`. Blueprints deploys aren't affected: the CDK Helm handler always passes the full values.
+
+See [Karpenter DRA](https://karpenter.sh/docs/tasks/dra/) and [EKS device management](https://docs.aws.amazon.com/eks/latest/userguide/device-management.html).
+
 ## Testing with a sample deployment
 
 Now that the provisioner is deployed, Karpenter is active and ready to provision nodes. Create some pods using a deployment:
@@ -288,6 +326,14 @@ Karpenter, starting from the OCI registry versions, will untar the files under `
   2. Re-deploy the Karpenter add-on with the release name `karpenter`.
 
 ## Upgrade Path
+
+> **Upgrading the default from 1.13.0 to 1.15.3:** read the upstream [1.14](https://karpenter.sh/docs/upgrading/upgrade-guide/#upgrading-to-1140) and [1.15](https://karpenter.sh/docs/upgrading/upgrade-guide/#upgrading-to-1150) upgrade notes before deploying. In particular, for your own NodePools and EC2NodeClasses:
+>
+> - **v1.15.3, Action Required:** EC2NodeClass selector terms whose `tags`, `name` or `ssmParameter` is empty are now ignored instead of matching. Check `subnetSelectorTerms`, `securityGroupSelectorTerms` and `amiSelectorTerms` for empty values: a term left with nothing to match can make the NodeClass select no subnets, security groups or AMIs. See the [v1.15.3 release notes](https://github.com/aws/karpenter-provider-aws/releases/tag/v1.15.3).
+> - **v1.15.0:** with the `NodeRepair` feature gate on, Node Auto Repair now honors disruption budgets, so a `nodes: "0"` budget stops repair.
+> - **v1.15.0:** `spec.kubelet` validation moved to the controller. `podsPerCore` on Bottlerocket, or more than one `clusterDNS`, now leaves the EC2NodeClass NotReady.
+> - **CRDs:** 1.14 adds the `capacitybuffers` CRD, and 1.15 adds `Unhealthy` to the disruption budget `reasons`. With the default `installCRDs: true` the add-on upgrades the `karpenter-crd` chart to the same version. With `installCRDs: false`, upgrade the CRDs yourself first.
+> - **IAM:** the controller policy adds `ec2:RebootInstances` (scoped like `ec2:TerminateInstances`), which 1.15's `RebootForRepair` uses.
 
 The addon introduces breaking changes for Blueprints npm version v0.14 and later. Here are the details:
 

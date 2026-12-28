@@ -18,6 +18,12 @@ import { Ec2NodeClassSpec, KARPENTER, NodePoolSpec, RELEASE } from "./types";
 
 export * from "./types";
 export * from './karpenter-v1';
+export {
+    KarpenterDraProps, KarpenterDraPropsConstraints, ConsumableCapacityConstraint, KarpenterDraDriver, KarpenterDraState,
+    getKarpenterDraState, resolveKarpenterDraGates, karpenterDraCoverageWarning,
+    MIN_KARPENTER_DRA_VERSION, MIN_KARPENTER_DRA_K8S_VERSION, MIN_KARPENTER_CONSUMABLE_CAPACITY_K8S_VERSION,
+    NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION,
+} from "./dra";
 
 class versionMap {
     private static readonly versionMap: Map<string, string> = new Map([
