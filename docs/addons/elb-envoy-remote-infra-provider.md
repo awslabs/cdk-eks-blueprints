@@ -9,7 +9,10 @@ The `ElbEnvoyRemoteInfraProviderAddOn` runs [Envoy Gateway](https://gateway.envo
 ## What it installs
 
 - The provider Helm chart (`oci://public.ecr.aws/aws-elb-proxy/elb-envoy-remote-infra-provider-chart`, default `1.0.1`). It contains the `ELBProxyConfiguration` CRD and the sidecar RBAC.
-- Envoy Gateway's own CRDs (`oci://docker.io/envoyproxy/gateway-crds-helm`, with Gateway API CRDs disabled).
+- Envoy Gateway's own CRDs (`gateway.envoyproxy.io`), from the Envoy Gateway release's `envoy-gateway-crds.yaml`.
+  - They're applied as manifests in a nested stack, not with the `gateway-crds-helm` chart: that chart's Helm release Secret is over Kubernetes' 1 MiB limit, so `helm install` fails. Upstream applies the chart's output with `kubectl apply --server-side` for the same reason.
+  - Schema descriptions are stripped, as `GatewayApiCrdsAddOn` does, so the largest CRD (`EnvoyProxy`) fits the 256 KiB client-side apply limit. `kubectl explain` loses its field docs for these CRDs.
+  - They're retained: removing the add-on or a failed deployment doesn't delete them or your Envoy Gateway objects.
 - Envoy Gateway (`oci://docker.io/envoyproxy/gateway-helm`, default `v1.10.0`, installed with `skipCrds`) in `envoy-gateway-system`.
   - It is configured as a remote infrastructure provider over a Unix socket, with leader election disabled as upstream requires.
   - The sidecar is added through Envoy Gateway's Helm values; the optional webhook isn't used.
@@ -41,6 +44,7 @@ blueprints.EksBlueprint.builder()
 | `version` | `1.0.1` | Provider chart version (1.0.1 or later: the 1.0.0 chart can't be installed through CDK). The sidecar image tag defaults to `v<version>`. |
 | `envoyGatewayVersion` | `v1.10.0` | Envoy Gateway chart version. Upgrade it together with `version`, following the [compatibility matrix](https://github.com/aws/elb-envoy-remote-infra-provider/blob/main/docs/compatibility.md). |
 | `envoyGatewayNamespace` | `envoy-gateway-system` | Namespace Envoy Gateway runs in. |
+| `envoyGatewayCrdsUrl` | Envoy Gateway release `envoy-gateway-crds.yaml` | Envoy Gateway CRD bundle. Only `gateway.envoyproxy.io` CRDs are applied from it. |
 | `envoyGatewayValues` | `{}` | Extra Envoy Gateway Helm values, deep-merged over the generated ones. |
 | `defaultTags` | none | Tags added to every AWS resource the controller creates (`--default-tags`). |
 | `sidecarExtraArgs` | `[]` | Extra sidecar flags. |

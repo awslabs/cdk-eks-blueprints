@@ -1,11 +1,12 @@
-import { Duration } from "aws-cdk-lib";
+import { CustomResource, Duration, NestedStack, RemovalPolicy } from "aws-cdk-lib";
+import { ICluster, KubernetesManifest } from "aws-cdk-lib/aws-eks";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import { merge } from "ts-deepmerge";
 import { ClusterInfo, Values } from "../../spi";
 import * as utils from "../../utils";
 import { EksPodIdentityAgentAddOn } from "../eks-pod-identity-agent";
-import { GatewayApiCrdsAddOn } from "../gateway-api-crds";
+import { GatewayApiCrdsAddOn, stripCrdSchemaDescriptions } from "../gateway-api-crds";
 import { HelmAddOn, HelmAddOnProps, HelmAddOnUserProps } from "../helm-addon";
 import { elbEnvoyControllerPolicyDocument } from "./iam";
 
@@ -19,6 +20,9 @@ const SOCKET_DIR = "/var/run/elb-envoy-remote-infra-provider";
 const SOCKET_PATH = `${SOCKET_DIR}/server.sock`;
 const SOCKET_VOLUME = "elb-envoy-remote-infra-provider-socket";
 const PROBE = ["/usr/local/bin/elb-envoy-remote-infra-provider", "probe", `--socket=${SOCKET_PATH}`];
+
+/** Client-side `kubectl apply` stores the object in an annotation capped at 256 KiB. */
+const MAX_APPLIED_MANIFEST_BYTES = 262144;
 
 /**
  * Configuration options for the add-on.
@@ -42,6 +46,12 @@ export interface ElbEnvoyRemoteInfraProviderAddOnProps extends HelmAddOnUserProp
    * and the sidecar definition this addon generates.
    */
   envoyGatewayValues?: Values;
+
+  /**
+   * URL of Envoy Gateway's CRD bundle. Only `gateway.envoyproxy.io` CRDs are applied from it.
+   * @default `https://github.com/envoyproxy/gateway/releases/download/${envoyGatewayVersion}/envoy-gateway-crds.yaml`
+   */
+  envoyGatewayCrdsUrl?: string;
 
   /**
    * Sidecar controller image tag.
@@ -90,7 +100,8 @@ const defaultProps: HelmAddOnProps & ElbEnvoyRemoteInfraProviderAddOnProps = {
  *
  * This addon installs:
  *  - the provider chart (the `ELBProxyConfiguration` CRD and sidecar RBAC);
- *  - Envoy Gateway's own CRDs (`gateway-crds-helm`), then Envoy Gateway with `skipCrds`,
+ *  - Envoy Gateway's own CRDs (from its release's `envoy-gateway-crds.yaml`, descriptions
+ *    stripped, retained), then Envoy Gateway with `skipCrds`,
  *    configured as a remote infrastructure provider (leader election off, as upstream
  *    requires), with the sidecar injected through its Helm values rather than the optional
  *    webhook;
@@ -156,18 +167,8 @@ export class ElbEnvoyRemoteInfraProviderAddOn extends HelmAddOn {
 
     // Envoy Gateway's own CRDs only (EnvoyProxy, BackendTrafficPolicy, ...). Gateway API CRDs
     // are left to GatewayApiCrdsAddOn, as upstream documents for clusters that already have them.
-    const egCrdsChart = cluster.addHelmChart("envoy-gateway-crds", {
-      chart: "gateway-crds-helm",
-      repository: "oci://docker.io/envoyproxy/gateway-crds-helm",
-      version: this.options.envoyGatewayVersion!,
-      release: "eg-crds",
-      namespace: egNamespace,
-      createNamespace: false,
-      wait: true,
-      timeout,
-      values: { crds: { gatewayAPI: { enabled: false }, envoyGateway: { enabled: true } } },
-    });
-    egCrdsChart.node.addDependency(egNs);
+    const egCrds = this.applyEnvoyGatewayCrds(cluster);
+    egCrds.node.addDependency(egNs);
 
     const egChart = cluster.addHelmChart("envoy-gateway", {
       chart: "gateway-helm",
@@ -182,11 +183,42 @@ export class ElbEnvoyRemoteInfraProviderAddOn extends HelmAddOn {
       values: merge(this.envoyGatewayValues(clusterInfo, egNamespace), this.options.envoyGatewayValues ?? {}),
     });
     // The sidecar needs its RBAC and credentials, and Envoy Gateway its CRDs, before it starts.
-    egChart.node.addDependency(egCrdsChart);
+    egChart.node.addDependency(egCrds);
     egChart.node.addDependency(providerChart);
     egChart.node.addDependency(association);
 
     return Promise.resolve(egChart);
+  }
+
+  /**
+   * Applies Envoy Gateway's CRDs as retained manifests in their own nested stack.
+   *
+   * Not through the `gateway-crds-helm` chart: its release Secret is over Kubernetes' 1 MiB
+   * limit, so `helm install` fails (upstream applies it with `kubectl apply --server-side`).
+   * Schema descriptions are stripped so the largest CRD (EnvoyProxy) fits the 256 KiB
+   * client-side apply annotation, and the nested stack keeps ~450 KB out of the parent template.
+   */
+  private applyEnvoyGatewayCrds(cluster: ICluster): NestedStack {
+    const url = this.options.envoyGatewayCrdsUrl
+      ?? `https://github.com/envoyproxy/gateway/releases/download/${this.options.envoyGatewayVersion}/envoy-gateway-crds.yaml`;
+    const crds = utils.loadExternalYaml(url)
+      .filter((doc: any) => doc?.kind === "CustomResourceDefinition" && doc.spec?.group === "gateway.envoyproxy.io");
+    if (crds.length === 0) {
+      throw new Error(`ElbEnvoyRemoteInfraProviderAddOn: no gateway.envoyproxy.io CRDs found in ${url}.`);
+    }
+    const stack = new NestedStack(cluster.stack, "envoy-gateway-crds");
+    for (const crd of crds) {
+      const body = stripCrdSchemaDescriptions(crd);
+      const size = Buffer.byteLength(JSON.stringify(body));
+      if (size > MAX_APPLIED_MANIFEST_BYTES) {
+        throw new Error(`ElbEnvoyRemoteInfraProviderAddOn: CRD ${crd.metadata.name} is ${size} bytes as JSON, `
+          + `over the ${MAX_APPLIED_MANIFEST_BYTES}-byte limit on the last-applied-configuration annotation.`);
+      }
+      const manifest = new KubernetesManifest(stack, `crd-${crd.metadata.name}`, { cluster, manifest: [body], overwrite: true });
+      // Deleting a CRD deletes every object of that kind; never let CloudFormation do it.
+      (manifest.node.defaultChild as CustomResource).applyRemovalPolicy(RemovalPolicy.RETAIN);
+    }
+    return stack;
   }
 
   /**

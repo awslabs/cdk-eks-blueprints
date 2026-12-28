@@ -19,13 +19,19 @@ const valuesOf = (chart: any) => JSON.stringify(chart.Properties.Values).replace
 
 describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
 
-    // GatewayApiCrdsAddOn fetches the release YAML at synth; stub it.
+    // GatewayApiCrdsAddOn and the Envoy Gateway CRDs are fetched at synth; stub both by URL.
+    const egCrd = (name: string, description = "docs") => ({
+        apiVersion: "apiextensions.k8s.io/v1", kind: "CustomResourceDefinition",
+        metadata: { name: `${name}.gateway.envoyproxy.io` },
+        spec: { group: "gateway.envoyproxy.io", versions: [{ name: "v1alpha1", schema: { openAPIV3Schema: { description, type: "object" } } }] },
+    });
+    let egCrds: any[];
     let loadSpy: jest.SpyInstance;
     beforeEach(() => {
-        loadSpy = jest.spyOn(yamlUtils, 'loadExternalYaml').mockReturnValue([{
-            apiVersion: "apiextensions.k8s.io/v1", kind: "CustomResourceDefinition",
-            metadata: { name: "gateways.gateway.networking.k8s.io" },
-        }] as any);
+        egCrds = [egCrd("envoyproxies"), egCrd("backendtrafficpolicies")];
+        loadSpy = jest.spyOn(yamlUtils, 'loadExternalYaml').mockImplementation((url: string) => (url.includes("envoyproxy/gateway")
+            ? egCrds
+            : [{ apiVersion: "apiextensions.k8s.io/v1", kind: "CustomResourceDefinition", metadata: { name: "gateways.gateway.networking.k8s.io" } }]) as any);
     });
     afterEach(() => loadSpy.mockRestore());
 
@@ -90,12 +96,43 @@ describe('ElbEnvoyRemoteInfraProviderAddOn', () => {
         expect(values).toContain('--log-level=debug');
     });
 
-    test("installs only Envoy Gateway's own CRDs and skips the bundled Gateway API CRDs", () => {
-        const template = Template.fromStack(build('elb-envoy-crds'));
-
-        const crds = helmChart(template, "gateway-crds-helm");
-        expect(valuesOf(crds)).toContain('"crds":{"gatewayAPI":{"enabled":false},"envoyGateway":{"enabled":true}}');
+    test("applies Envoy Gateway's own CRDs as stripped, retained manifests in a nested stack", () => {
+        const stack = build('elb-envoy-crds');
+        const template = Template.fromStack(stack);
+        expect(template.findResources("Custom::AWSCDK-EKS-HelmChart", { Properties: { Chart: "gateway-crds-helm" } })).toEqual({});
         expect(helmChart(template, "gateway-helm").Properties.SkipCrds).toBe(true);
+        expect(loadSpy).toHaveBeenCalledWith("https://github.com/envoyproxy/gateway/releases/download/v1.10.0/envoy-gateway-crds.yaml");
+
+        const nested = stack.node.findAll().find(c => c instanceof cdk.NestedStack && c.node.id === "envoy-gateway-crds") as cdk.NestedStack;
+        const crds = Object.values(Template.fromStack(nested).findResources("Custom::AWSCDK-EKS-KubernetesResource")) as any[];
+        expect(crds).toHaveLength(2);
+        for (const crd of crds) {
+            expect(crd.DeletionPolicy).toBe("Retain");
+            expect(crd.Properties.Overwrite).toBe(true);
+            const manifest = JSON.stringify(crd.Properties.Manifest);
+            expect(manifest).toContain("gateway.envoyproxy.io");
+            expect(manifest).not.toContain("docs");
+        }
+    });
+
+    test("skips non-Envoy Gateway documents in the CRD bundle", () => {
+        egCrds.push({ apiVersion: "apiextensions.k8s.io/v1", kind: "CustomResourceDefinition",
+            metadata: { name: "httproutes.gateway.networking.k8s.io" }, spec: { group: "gateway.networking.k8s.io", versions: [] } });
+        egCrds.push({ apiVersion: "v1", kind: "Namespace", metadata: { name: "x" } });
+        const stack = build('elb-envoy-crds-filter');
+        const nested = stack.node.findAll().find(c => c instanceof cdk.NestedStack && c.node.id === "envoy-gateway-crds") as cdk.NestedStack;
+        expect(Object.keys(Template.fromStack(nested).findResources("Custom::AWSCDK-EKS-KubernetesResource"))).toHaveLength(2);
+    });
+
+    test("fails synth when a CRD is too large to apply", () => {
+        egCrds = [egCrd("envoyproxies", "x".repeat(300000))];
+        egCrds[0].spec.versions[0].schema.openAPIV3Schema.properties = { big: { type: "string", default: "y".repeat(300000) } };
+        expect(() => build('elb-envoy-crds-big')).toThrow(/envoyproxies.gateway.envoyproxy.io is \d+ bytes/);
+    });
+
+    test("fails synth when the bundle has no Envoy Gateway CRDs", () => {
+        egCrds = [];
+        expect(() => build('elb-envoy-crds-empty')).toThrow(/no gateway.envoyproxy.io CRDs/);
     });
 
     test("requires GatewayApiCrdsAddOn", () => {
