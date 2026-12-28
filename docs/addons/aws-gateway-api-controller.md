@@ -148,10 +148,17 @@ Upstream guides: [v2.0 to v2.1](https://www.gateway-api-controller.eks.aws.dev/l
     -p '{"status":{"storedVersions":["v1"]}}'
   ```
 
-**Rolling back:** Gateway API v1.5+ installs the `safe-upgrades.gateway.networking.k8s.io` ValidatingAdmissionPolicy, which blocks downgrading the CRDs. To pin the previous versions, delete that policy first. Then set `version: 'v1.1.4'` on this add-on, and set `gatewayApiCrdsUrl` on `GatewayApiCrdsAddOn` to the v1.3.0 experimental channel, the only v1.3.0 bundle that serves TLSRoute.
+**Rolling back:** rolling the Gateway API CRDs back to v1.3.0 isn't supported, so test this upgrade on a non-production cluster first.
+
+- Once v1.6.1 is applied, `v1` is the storage version for TLSRoute, TCPRoute, UDPRoute and BackendTLSPolicy, and it's recorded in their `status.storedVersions`. The v1.3.0 CRDs don't define `v1` for these, and the API server rejects a CRD update that drops a stored version.
+- The `safe-upgrades.gateway.networking.k8s.io` ValidatingAdmissionPolicy also blocks installing CRDs older than v1.5, and installing experimental-channel CRDs over standard ones.
+- Rolling back only the controller to v1.1.4 isn't supported either: it needs TLSRoute `v1alpha2`, which only the experimental channel serves, and the policy blocks switching to it.
+
+If the v2.3.0 controller misbehaves, keep the v1.6.1 CRDs and fix forward, or restore the cluster from backup.
 
 **Other changes in this release of the add-on:**
 
+- The add-on passes the cluster name, VPC ID, region and account ID to the chart. Earlier versions left them empty, and the controller crash-looped with `vpcId is not specified` on nodes where pods can't reach instance metadata (IMDSv2 hop limit 1, the blueprints default).
 - `logLevel` now takes effect. The chart reads `log.level`, and the add-on previously set a top-level `logLevel` that the chart ignored.
 - The `amazon-vpc-lattice` GatewayClass is created at `gateway.networking.k8s.io/v1` instead of `v1beta1`.
 - The IAM policy adds `tag:TagResources`, `tag:UntagResources` and `acm:ListCertificates`, matching upstream's recommended policy.
