@@ -1,5 +1,7 @@
 import * as semver from "semver";
+import { z } from "zod";
 import { ClusterInfo, Values } from "../../spi";
+import * as utils from "../../utils";
 
 /**
  * Minimum Karpenter version that supports dynamic (scale-from-zero) provisioning for
@@ -40,16 +42,16 @@ export const NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION = "karpenter.k8s.aws/nvidia-c
 export interface KarpenterDraProps {
     /**
      * Enable dynamic provisioning for the NVIDIA GPU DRA driver
-     * (`settings.awsFeatureGates.draNVIDIAGPU`). The NVIDIA DRA driver must run on the
-     * provisioned nodes (e.g. `GpuOperatorAddon({ enableDra: true })`).
+     * (`settings.awsFeatureGates.draNVIDIAGPU`). The NVIDIA DRA driver (`gpu.nvidia.com`) must
+     * run on the provisioned nodes.
      * @default false
      */
     nvidiaGpu?: boolean;
 
     /**
      * Enable dynamic provisioning for the EFA DRA driver (DRANET)
-     * (`settings.awsFeatureGates.draEFA`). DRANET must run on the provisioned nodes
-     * (e.g. `DranetAddOn`). Leave the EC2NodeClass `networkInterfaces` unset.
+     * (`settings.awsFeatureGates.draEFA`). DRANET (`dra.net`) must run on the provisioned
+     * nodes. Leave the EC2NodeClass `networkInterfaces` unset.
      * @default false
      */
     efa?: boolean;
@@ -57,10 +59,37 @@ export interface KarpenterDraProps {
     /**
      * NVIDIA GPU time-slicing: value of the `karpenter.k8s.aws/nvidia-consumable-capacity`
      * annotation on the default EC2NodeClass — `"disabled"`, `"memory"`, `"unlimited"`, or a
-     * number of shares per GPU. Must match the NVIDIA driver's `consumableShares` setting.
+     * whole number (1 or more) of shares per GPU. Other values fail synth: Karpenter would
+     * reject them and mark the EC2NodeClass not ready. Must match the NVIDIA driver's `consumableShares` setting.
      * Requires `nvidiaGpu`, Kubernetes 1.36+, and an `ec2NodeClassSpec`.
      */
     nvidiaConsumableCapacity?: "disabled" | "memory" | "unlimited" | number;
+}
+
+const CONSUMABLE_CAPACITY_MODES = ["disabled", "memory", "unlimited"];
+
+/**
+ * Karpenter accepts "disabled", "memory", "unlimited" or an integer >= 1 for the
+ * consumable-capacity annotation (`ParseConsumableCapacity`); anything else makes the
+ * EC2NodeClass fail validation, so reject it at synth.
+ */
+export class ConsumableCapacityConstraint implements utils.Constraint {
+    validate(key: string, value: any, _identifier: string) {
+        if (value === undefined) {
+            return;
+        }
+        z.any().refine(
+            v => CONSUMABLE_CAPACITY_MODES.includes(v) || (Number.isInteger(v) && v >= 1),
+            { message: `${key} must be "disabled", "memory", "unlimited", or a whole number of 1 or more.` }
+        ).parse(value);
+    }
+}
+
+/**
+ * Constraints for {@link KarpenterDraProps}.
+ */
+export class KarpenterDraPropsConstraints implements utils.ConstraintsType<KarpenterDraProps> {
+    nvidiaConsumableCapacity = new ConsumableCapacityConstraint();
 }
 
 /**
@@ -69,7 +98,6 @@ export interface KarpenterDraProps {
 export enum KarpenterDraDriver {
     NVIDIA_GPU = "nvidia-gpu",
     EFA = "efa",
-    NEURON = "neuron",
 }
 
 /**
@@ -120,20 +148,14 @@ export function resolveKarpenterDraGates(dra: KarpenterDraProps | undefined, val
  * independent of addon ordering.
  */
 export function karpenterDraCoverageWarning(clusterInfo: ClusterInfo, driver: KarpenterDraDriver): string | undefined {
-    const legacy = clusterInfo.getProvisionedAddOn("KarpenterAddOn") ?? clusterInfo.getScheduledAddOn("KarpenterAddOn");
     const v1 = clusterInfo.getProvisionedAddOn("KarpenterV1AddOn") ?? clusterInfo.getScheduledAddOn("KarpenterV1AddOn");
-    if (!legacy && !v1) {
+    if (!v1) {
         return undefined;
     }
 
     const staticOnly = "Karpenter will only bind these pods to existing (static) capacity; it cannot scale up "
         + "from zero for ResourceClaim-only pods. Provision capacity via static Karpenter NodePools or managed "
         + "node groups, or use the device plugin for dynamic Karpenter.";
-
-    if (driver === KarpenterDraDriver.NEURON) {
-        return "Karpenter is scheduled. Karpenter DRA dynamic provisioning (v1.15+) supports the NVIDIA GPU and "
-            + `EFA drivers only, not Neuron (neuron.aws.com). ${staticOnly}`;
-    }
 
     const state = getKarpenterDraState(clusterInfo);
     const gate = driver === KarpenterDraDriver.NVIDIA_GPU ? "nvidiaGpu" : "efa";

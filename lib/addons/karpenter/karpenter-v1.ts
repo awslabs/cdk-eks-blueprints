@@ -18,7 +18,8 @@ import * as md5 from "ts-md5";
 import { userLog } from "../../utils/log-utils";
 import {
     KarpenterDraProps, MIN_KARPENTER_CONSUMABLE_CAPACITY_K8S_VERSION, MIN_KARPENTER_DRA_K8S_VERSION,
-    MIN_KARPENTER_DRA_VERSION, NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION, resolveKarpenterDraGates, setKarpenterDraState,
+    MIN_KARPENTER_DRA_VERSION, NVIDIA_CONSUMABLE_CAPACITY_ANNOTATION, KarpenterDraPropsConstraints,
+    resolveKarpenterDraGates, setKarpenterDraState,
 } from "./dra";
 
 const defaultProps: HelmAddOnProps = {
@@ -395,15 +396,18 @@ export class KarpenterV1AddOn extends HelmAddOn implements ClusterPostDeploy {
      */
     postDeploy(clusterInfo: ClusterInfo, _teams: Team[]): void {
         const gates = resolveKarpenterDraGates(this.options.dra, this.options.values ?? {});
+        // Looked up by add-on id, which defaults to the class name: a driver add-on given a
+        // custom id isn't found, so the warning says so.
+        const idNote = " (Add-ons are matched by id; ignore this if the driver add-on has a custom id or is installed outside the blueprint.)";
         if (gates.nvidiaGpu && !clusterInfo.getProvisionedAddOn("GpuOperatorAddon")) {
-            userLog.warn("KarpenterV1AddOn: DRA NVIDIA GPU dynamic provisioning is enabled but GpuOperatorAddon "
-                + "is not in this blueprint. Ensure the NVIDIA DRA driver (gpu.nvidia.com) runs on the DRA "
-                + "NodePools, or Karpenter will launch nodes that can never serve the claims.");
+            userLog.warn("KarpenterV1AddOn: DRA NVIDIA GPU dynamic provisioning is enabled but no GpuOperatorAddon "
+                + "is in this blueprint. Ensure the NVIDIA DRA driver (gpu.nvidia.com) runs on the DRA "
+                + "NodePools, or Karpenter will launch nodes that can never serve the claims." + idNote);
         }
         if (gates.efa && !clusterInfo.getProvisionedAddOn("DranetAddOn")) {
-            userLog.warn("KarpenterV1AddOn: DRA EFA dynamic provisioning is enabled but DranetAddOn is not in this "
-                + "blueprint. Ensure the EFA DRA driver (DRANET) runs on the DRA NodePools, or Karpenter will "
-                + "launch nodes that can never serve the claims.");
+            userLog.warn("KarpenterV1AddOn: DRA EFA dynamic provisioning is enabled but no EFA DRA driver add-on "
+                + "(DRANET) is in this blueprint. Ensure DRANET (dra.net) runs on the DRA NodePools, or Karpenter "
+                + "will launch nodes that can never serve the claims." + idNote);
         }
     }
 
@@ -421,6 +425,10 @@ export class KarpenterV1AddOn extends HelmAddOn implements ClusterPostDeploy {
         if (dra && settings.enableDRA !== undefined && (dra.nvidiaGpu !== undefined || dra.efa !== undefined)) {
             throw new Error("KarpenterV1AddOn: `dra.nvidiaGpu`/`dra.efa` cannot be combined with "
                 + "`values.settings.enableDRA` (the chart fails to render). Use one or the other.");
+        }
+
+        if (dra) {
+            utils.validateConstraints(new KarpenterDraPropsConstraints, "KarpenterV1AddOnProps.dra", dra);
         }
 
         const consumable = dra?.nvidiaConsumableCapacity;

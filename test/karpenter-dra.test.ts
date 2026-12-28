@@ -76,8 +76,9 @@ describe('KarpenterV1AddOn DRA dynamic provisioning', () => {
             .addOns(new blueprints.KarpenterV1AddOn({ dra: { nvidiaGpu: true, efa: true } }))
             .buildAsync(app, 'karpenter-dra-missing-driver');
 
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("GpuOperatorAddon is not in this blueprint"));
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("DranetAddOn is not in this blueprint"));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("no GpuOperatorAddon is in this blueprint"));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("no EFA DRA driver add-on (DRANET) is in this blueprint"));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("matched by id"));
     });
 
     test("rejects Karpenter versions older than 1.15", () => {
@@ -146,4 +147,46 @@ describe('KarpenterV1AddOn DRA dynamic provisioning', () => {
 
         expect(manifests(stack)).toContain('karpenter.k8s.aws/nvidia-consumable-capacity\\":\\"4\\"');
     });
+
+    const consumableCapacityError = 'KarpenterV1AddOnProps.dra.nvidiaConsumableCapacity must be "disabled", "memory", "unlimited", or a whole number of 1 or more.';
+
+    test.each([0, -1, 2.5, "auto", "4"])("rejects nvidiaConsumableCapacity %p at synth", (value) => {
+        const app = new cdk.App();
+        let error: any;
+        try {
+            baseBuilder()
+                .version(KubernetesVersion.of("1.36"))
+                .addOns(new blueprints.KarpenterV1AddOn({
+                    nodePoolSpec, ec2NodeClassSpec,
+                    dra: { nvidiaGpu: true, nvidiaConsumableCapacity: value as any },
+                }))
+                .build(app, `karpenter-dra-consumable-bad-${String(value).replace(/[^a-z0-9]/gi, "x")}`);
+        } catch (e) {
+            error = e;
+        }
+        // A ZodError, like the other prop constraints; its message is the JSON list of issues.
+        expect(error?.issues?.map((i: any) => i.message)).toEqual([consumableCapacityError]);
+    });
+
+    test.each(["disabled", "memory", "unlimited", 1])("accepts nvidiaConsumableCapacity %p", async (value) => {
+        const app = new cdk.App();
+        const stack = await baseBuilder()
+            .version(KubernetesVersion.of("1.36"))
+            .addOns(new blueprints.KarpenterV1AddOn({
+                nodePoolSpec, ec2NodeClassSpec,
+                dra: { nvidiaGpu: true, nvidiaConsumableCapacity: value as any },
+            }))
+            .buildAsync(app, `karpenter-dra-consumable-ok-${value}`);
+        expect(manifests(stack)).toContain(`karpenter.k8s.aws/nvidia-consumable-capacity\\":\\"${value}\\"`);
+    });
+});
+
+test("Karpenter controller policy allows ec2:RebootInstances for RebootForRepair", () => {
+    const stack = baseBuilder()
+        .version(KubernetesVersion.V1_34)
+        .addOns(new blueprints.KarpenterV1AddOn())
+        .build(new cdk.App(), 'karpenter-reboot-iam');
+    const policies = JSON.stringify(Template.fromStack(stack).findResources("AWS::IAM::Policy"))
+        + JSON.stringify(Template.fromStack(stack).findResources("AWS::IAM::ManagedPolicy"));
+    expect(policies).toMatch(/"ec2:TerminateInstances","ec2:RebootInstances","ec2:DeleteLaunchTemplate"/);
 });
