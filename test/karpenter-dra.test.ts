@@ -60,13 +60,14 @@ describe('KarpenterV1AddOn DRA dynamic provisioning', () => {
             .version(KubernetesVersion.V1_34)
             .addOns(
                 new blueprints.KarpenterV1AddOn({ dra: { nvidiaGpu: true, efa: true } }),
-                new blueprints.GpuOperatorAddon())
+                new blueprints.GpuOperatorAddon({ enableDra: true }),
+                new blueprints.DranetAddOn())
             .buildAsync(app, 'karpenter-dra-gates');
 
         const values = karpenterValues(stack);
         expect(values).toContain('"awsFeatureGates":{"draNVIDIAGPU":true,"draEFA":true}');
         expect(values).not.toContain("enableDRA");
-        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("GpuOperatorAddon is not in this blueprint"));
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not in this blueprint"));
     });
 
     test("warns when a DRA gate is on but the matching driver addon is missing", async () => {

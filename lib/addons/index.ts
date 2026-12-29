@@ -23,6 +23,7 @@ export * from './cert-manager';
 export * from './cluster-autoscaler';
 export * from './container-insights';
 export * from './coredns';
+export * from './dranet';
 export * from './ebs-csi-driver';
 export * from './ebs-csi-default-storage-class/';
 export * from './efs-csi-driver';

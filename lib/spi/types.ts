@@ -12,6 +12,20 @@ import { EbsDeviceVolumeType } from 'aws-cdk-lib/aws-ec2';
 import * as customresources from "aws-cdk-lib/custom-resources";
 
 /**
+ * Controls how a DRA-capable addon reacts when a compatibility guardrail is
+ * violated (unsupported Kubernetes version, Karpenter dynamic provisioning, etc.).
+ * Hard incompatibilities (e.g. EKS Auto Mode) always fail regardless of this setting.
+ */
+export enum DraValidationMode {
+    /** Throw and stop synthesis when a guardrail is violated. Default. */
+    ERROR = "error",
+    /** Log a warning and continue. */
+    WARN = "warn",
+    /** Skip the soft (environment) guardrails entirely. */
+    SKIP = "skip",
+}
+
+/**
  * Supported EKS capability types
  */
 export enum CapabilityType {
